@@ -3565,6 +3565,7 @@ FULL_LOOK_JS = """() => {
              video: [Math.round(vb.left), Math.round(vb.top), Math.round(vb.width), Math.round(vb.height)],
              fit: getComputedStyle(v).objectFit, caption: getComputedStyle(cap).display,
              bar: drawn(bar), next: drawn(next), over: bb.top >= vb.top - 1 && bb.bottom <= vb.bottom + 1,
+             foot: Math.round(innerHeight - bb.bottom), barWidth: Math.round(bb.width),
              hit: hit === v ? 'video' : (hit && hit.closest && hit.closest('.minipaint-clip-player') ? 'controls' : String(hit && hit.className)),
              awake: stage.classList.contains('minipaint-clip-output-awake'), cursor: getComputedStyle(stage).cursor };
 }"""
@@ -3665,8 +3666,9 @@ def check_the_player_answers_taps_swipes_and_the_dpad(r: Results, page) -> None:
         r.check("full screen is the video alone, the size of the window, fitted to it, with no caption under it",
                 page.evaluate(stage_full) and look["video"] == [0, 0, look["w"], look["h"]] and look["fit"] == "contain"
                 and look["caption"] == "none", str(look))
-        r.check("and as it opens the controls are drawn over the video, taking none of its room",
-                look["awake"] and look["bar"] and look["over"] and look["hit"] == "controls", str(look))
+        r.check("and as it opens the controls are drawn over the video, along its foot, taking none of its room",
+                look["awake"] and look["bar"] and look["over"] and look["hit"] == "controls"
+                and look["foot"] == 0 and look["barWidth"] == look["w"], str(look))
         page.wait_for_timeout(3500)
         look = page.evaluate(FULL_LOOK_JS)
         r.check("three seconds later they are put away: not drawn, not pressable, no arrows, no pointer",

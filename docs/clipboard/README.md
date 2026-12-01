@@ -923,7 +923,7 @@ screen on purpose and is left as it is, and so is Mini Paint's own canvas focus 
 
 A large stage with the video on its own controls, its name, model and prompt under it with
 **Load**, and the filmstrip of the list under that. Tap a tile to play it; ‹ and › on the bar,
-↑/↓ or Page Up/Down, and a sideways swipe on the stage step through the list, in the gallery's
+←/→ or Page Up/Down, and a sideways swipe on the stage step through the list, in the gallery's
 order, and the bar says where the stage is (*9 of 150*). The swipe is a finger's or, since
 2026-11-19, a drag of the mouse's left button: a remote desktop's touches arrive as a mouse, and
 a drag that only a finger could make was no swipe there. A press on the player's controls, the
@@ -934,6 +934,31 @@ is never twenty thousand buttons; its posters are the gallery's, asked for as th
 scrolls to them. Scrubbing works - the file is served with byte ranges, so the player can ask
 for the middle of a video rather than only playing it from the start. Escape leaves full
 screen first, then goes back to the gallery.
+
+**Taps, swipes and the keys** (2026-12-01: "i need double tap a video (that is playing) to
+exi[t] back to gallery"; "Make dpad on keyboard impact the video playback, left right for
+previous and next video, up down for audio volume"). A tap on the video plays and pauses it;
+a **double tap** - two taps within 350 ms and 32 px, or a double click - is a step back out,
+the way Escape goes: from the slideshow to the gallery on that video, from full screen to the
+slideshow. The first tap of the two has already played or paused, so in full screen it is put
+back and the video goes on as it was; into the gallery the player is let go of anyway. A swipe
+**follows the finger** (or the mouse's drag, for a remote desktop) from 10 px sideways, and is
+the next or the previous output when it went a fifth of the stage (48 to 160 px) or was a
+flick (0.4 px a millisecond); short of that it slides back and the video on screen stays. Past
+either end of the list it follows at a third of the finger's travel and always slides back.
+A swipe of any length is not a tap. The keys, while the view is open on the slideshow:
+
+| Key | Does |
+|---|---|
+| ← → | the previous and the next output |
+| Page Up, Page Down | the same |
+| ↑ ↓ | the volume a tenth up or down, said beside the time for a moment (*Volume 80%*) and remembered with mute, loop and speed; up from silence is sound again |
+| Space, K | play and pause |
+| Shift with ← → | a second back or forward |
+| , . | a frame back or forward |
+| M, L, F | mute, loop, full screen |
+
+Until 2026-12-01 ↑/↓ stepped through the list and ←/→ were a frame each way.
 
 ### Full screen, swiped through
 
@@ -957,15 +982,29 @@ does the same. That opens the slideshow on the video and asks for the stage's fu
 the press, so the browser takes it as the user's own (`openOutputFullscreen`); where the browser
 grants none the slideshow is what there is.
 
+**The video alone** (2026-12-01: "Right now, the full screen shows more than just the video! I
+want the full screen to be the video fit the display in full screen, the controls should show
+up for 3 seconds when ever i tap, that way i can still scrub, but it should not take up space
+that should be used for the video"). In full screen the video is the whole screen, contained
+in it (`object-fit: contain`), the caption under it is not drawn, and the player's bar is laid
+over the video's foot rather than under it. The bar, the arrows and the order bar below are
+drawn only while the stage is **awake** (`minipaint-clip-output-awake`): for three seconds
+after a press anywhere on the stage, a key the player or the view answers, a mouse that moved
+8 px, or full screen opening - and for as long as the timeline is held, so it can be scrubbed.
+Asleep they are `visibility: hidden` - not drawn and not pressable, so every tap reaches the
+video - and the pointer is not drawn either. A tap pauses or plays and wakes it; Space does
+the same from the keyboard. They are not kept up while the video is paused: three seconds,
+whatever the video is doing, as asked.
+
 **What it draws.** In full screen only (`minipaint-clip-output-fullscreen` on the stage, and
-`:fullscreen`), over the video: an arrow at each side, and a bar along the top with *N of TOTAL*
+`:fullscreen`), over the video while awake: an arrow at each side, and a bar along the top with *N of TOTAL*
 and the order - **Newest**, newest to oldest by when each file was made (the time the listing
 dates it by: when WanGP wrote it, or when this tab claimed it for a request, the same moment),
 **Oldest**, and **Shuffle**. They are the gallery's own sorts, so choosing one in full screen
 reorders the gallery and the slideshow too and is remembered the same way, the stage staying on
 what it shows; **Shuffle** pressed again is a new shuffle, as the bar's Shuffle is. A sort chosen
 on the bar that is none of the three (name, size) leaves none of them marked. A sideways swipe
-or a drag of the mouse, the arrows, and ↑/↓ or Page Up/Down step through that order; the arrows
+or a drag of the mouse, the arrows, and ←/→ or Page Up/Down step through that order; the arrows
 stop at either end. A toast said while the stage is full screen is said inside it.
 
 **It loops.** A video loops as the player's Loop says - on until it is turned off, and
@@ -973,7 +1012,9 @@ remembered - so a clip plays round and round in full screen until it is stepped 
 
 **Leaving it.** Escape (the browser's), the player's button or F: opened from a gallery tile, the
 view goes back to the gallery on the video it ended on, the way the picture view lands the grid
-on its picture; opened in the slideshow, it stays in the slideshow.
+on its picture; opened in the slideshow, it stays in the slideshow. A **double tap** always lands
+in the slideshow, wherever full screen was opened from ("Double tap takes me back to slide
+show"), playing if it was; a second double tap there is the gallery.
 
 **It survives a restart.** The gallery is not read out of the queue, which forgets a job
 minutes after it finishes; it is its own document (`clipboard-outputs.json`), written as

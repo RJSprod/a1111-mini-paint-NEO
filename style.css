@@ -2868,6 +2868,85 @@ textarea.minipaint-intercept-prompt-field {
     z-index: 4;
 }
 
+/* Full screen is the video alone, fitted to the display: "the full screen
+   shows more than just the video! I want the full screen to be the video fit
+   the display in full screen, the controls should show up for 3 seconds when
+   ever i tap ... but it should not take up space that should be used for the
+   video". The picture fills the stage and is contained in it; the caption is
+   not drawn; the player's bar, the arrows and the order are drawn over the
+   video, and only while the stage is awake (`minipaint-clip-output-awake`,
+   three seconds from the last tap, key or moving mouse). Asleep they are
+   hidden from presses as well as from sight, so a tap anywhere is the
+   video's - and so is the pointer, which is not drawn. */
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen {
+    padding: 0;
+    gap: 0;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen > .minipaint-clip-output-stage-media,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen > .minipaint-clip-output-stage-media {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    object-fit: contain;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen > .minipaint-clip-output-caption,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen > .minipaint-clip-output-caption {
+    display: none;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen > .minipaint-clip-player,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen > .minipaint-clip-player {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: var(--background-fill-secondary, rgba(127, 127, 127, 0.35));
+    opacity: 0.9;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen > .minipaint-clip-player,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen > .minipaint-clip-player,
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen .minipaint-clip-output-chrome-nav,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen .minipaint-clip-output-chrome-nav,
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen .minipaint-clip-output-chrome-bar,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen .minipaint-clip-output-chrome-bar {
+    transition: opacity 0.2s ease, visibility 0.2s;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen:not(.minipaint-clip-output-awake) > .minipaint-clip-player,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen:not(.minipaint-clip-output-awake) > .minipaint-clip-player,
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen:not(.minipaint-clip-output-awake) .minipaint-clip-output-chrome-nav,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen:not(.minipaint-clip-output-awake) .minipaint-clip-output-chrome-nav,
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen:not(.minipaint-clip-output-awake) .minipaint-clip-output-chrome-bar,
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen:not(.minipaint-clip-output-awake) .minipaint-clip-output-chrome-bar {
+    opacity: 0;
+    visibility: hidden;
+}
+
+#minipaint_clipboard_root .minipaint-clip-output-stage:fullscreen:not(.minipaint-clip-output-awake),
+#minipaint_clipboard_root .minipaint-clip-output-stage.minipaint-clip-output-fullscreen:not(.minipaint-clip-output-awake) {
+    cursor: none;
+}
+
+/* The volume, said beside the time for a moment after up or down. */
+#minipaint_clipboard_root .minipaint-clip-player-volume {
+    flex: 0 0 auto;
+    color: var(--body-text-color, inherit);
+    font-size: var(--text-sm, 0.85em);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+#minipaint_clipboard_root .minipaint-clip-player-volume[hidden] { display: none; }
+
 /* The full-screen button in a gallery tile's corner: the picture tiles'
    button. Its place and size are the script's (pinned). */
 #minipaint_clipboard_root .minipaint-clip-output-expand {

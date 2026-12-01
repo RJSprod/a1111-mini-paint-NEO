@@ -224,6 +224,9 @@ window.minipaintClipboard = (function () {
             chosen: "",
             dom: null, stage: null, strip: null, stripStart: 0, stripOrder: null,
             player: null, controls: null, sending: false, swiped: 0,
+            //: The last tap on the stage's picture, for a double tap; and the
+            //: timer that puts full screen's controls away again.
+            stageTap: null, awakeTimer: 0, awakeAt: null,
             //: The tab is away (another Forge tab on screen), and whether that
             //: paused the stage, so its return plays it again.
             away: false, stageAway: null,
@@ -2930,16 +2933,51 @@ window.minipaintClipboard = (function () {
             // watching it again is the usual thing to want.
             loop: found.loop !== false,
             muted: found.muted === true,
-            rate: PLAYER_RATES.indexOf(found.rate) >= 0 ? found.rate : 1
+            rate: PLAYER_RATES.indexOf(found.rate) >= 0 ? found.rate : 1,
+            volume: typeof found.volume === "number" && found.volume >= 0 && found.volume <= 1 ? found.volume : 1
         };
     }
 
     function savePlayerPrefs(video) {
         try {
             window.localStorage.setItem(PLAYER_PREFS, JSON.stringify({
-                loop: !!video.loop, muted: !!video.muted, rate: video.playbackRate || 1
+                loop: !!video.loop, muted: !!video.muted, rate: video.playbackRate || 1,
+                volume: Math.round((isFinite(video.volume) ? video.volume : 1) * 100) / 100
             }));
         } catch (e) { /* memory only; the player still works */ }
+    }
+
+    //: A press of up or down on the keyboard moves the volume by this much.
+    const VOLUME_STEP = 0.1;
+    //: How long the volume's level is shown after it changed.
+    const VOLUME_SHOWN_MS = 1500;
+
+    /** Silent: muted, or the volume all the way down. */
+    function silent(video) { return !!video.muted || !(video.volume > 0); }
+
+    /**
+     * The volume up or down a step, from the keyboard: "up down for audio
+     * volume". Up from silence is sound again; down to nothing is silence
+     * without the mute, so up brings it back. Remembered, as mute is.
+     */
+    function stepVolume(controls, direction) {
+        const video = controls.video;
+        const from = video.muted ? (direction > 0 ? 0 : video.volume) : video.volume;
+        const to = Math.round(Math.max(0, Math.min(1, (from || 0) + direction * VOLUME_STEP)) * 100) / 100;
+        if (direction > 0) { video.muted = false; }
+        video.volume = to;
+        savePlayerPrefs(video);
+        showVolume(controls);
+        return to;
+    }
+
+    /** The level said beside the time for a moment, and to a screen reader. */
+    function showVolume(controls) {
+        const video = controls.video;
+        controls.level.textContent = silent(video) ? "Muted" : "Volume " + Math.round(video.volume * 100) + "%";
+        controls.level.hidden = false;
+        clearTimeout(controls.levelTimer);
+        controls.levelTimer = setTimeout(function () { controls.level.hidden = true; }, VOLUME_SHOWN_MS);
     }
 
     //: The glyphs, as SVG paths filled with the button's own text colour -
@@ -3189,6 +3227,7 @@ window.minipaintClipboard = (function () {
         // file arrives.
         video.defaultPlaybackRate = prefs.rate;
         video.playbackRate = prefs.rate;
+        video.volume = prefs.volume;
 
         const root = el("div", "minipaint-clip-player");
         root.setAttribute("role", "group");
@@ -3204,10 +3243,14 @@ window.minipaintClipboard = (function () {
         scrub.value = "0";
         scrub.setAttribute("aria-label", "Position in the video");
         const time = el("span", "minipaint-clip-player-time", "0:00.0 / 0:00.0");
+        const level = el("span", "minipaint-clip-player-volume", "");
+        level.hidden = true;
+        level.setAttribute("aria-live", "polite");
         line.appendChild(scrub);
         line.appendChild(time);
+        line.appendChild(level);
         root.appendChild(line);
-        Object.assign(controls, { scrub: scrub, time: time });
+        Object.assign(controls, { scrub: scrub, time: time, level: level, levelTimer: 0 });
 
         // Scrubbing: the thumb belongs to the finger while it is held. A
         // coarse seek while dragging, where the browser offers one, and an
@@ -3242,8 +3285,15 @@ window.minipaintClipboard = (function () {
             savePlayerPrefs(video);
         });
         loop.setAttribute("aria-pressed", String(video.loop));
-        const sound = playerButton(video.muted ? "muted" : "sound", video.muted ? "Unmute" : "Mute", function () {
-            video.muted = !video.muted;
+        const sound = playerButton(silent(video) ? "muted" : "sound", silent(video) ? "Unmute" : "Mute", function () {
+            // Silent by the volume rather than the mute: Unmute is sound again,
+            // at half the volume, rather than a mute put on top of nothing.
+            if (silent(video)) {
+                video.muted = false;
+                if (!(video.volume > 0)) { video.volume = 0.5; }
+            } else {
+                video.muted = true;
+            }
             savePlayerPrefs(video);
         });
         const speed = el("button", "minipaint-clip-player-button minipaint-clip-player-speed", rateLabel(video.playbackRate));
@@ -3302,7 +3352,7 @@ window.minipaintClipboard = (function () {
             });
         }
         video.addEventListener("volumechange", function () {
-            setIcon(sound, video.muted ? "muted" : "sound", video.muted ? "Unmute" : "Mute");
+            setIcon(sound, silent(video) ? "muted" : "sound", silent(video) ? "Unmute" : "Mute");
         });
         // Drawn from the event, saved only from the press: the browser changes
         // the rate itself when a source loads, and that is not a preference.
@@ -3318,6 +3368,7 @@ window.minipaintClipboard = (function () {
         document.addEventListener("fullscreenchange", onFullscreen);
         document.addEventListener("webkitfullscreenchange", onFullscreen);
         controls.forget = function () {
+            clearTimeout(controls.levelTimer);
             document.removeEventListener("fullscreenchange", onFullscreen);
             document.removeEventListener("webkitfullscreenchange", onFullscreen);
         };
@@ -3335,16 +3386,26 @@ window.minipaintClipboard = (function () {
             && !(target.classList && target.classList.contains("minipaint-clip-player-scrub"))) {
             return false;
         }
+        // Left and right are the previous and the next video, the view's
+        // (`outputsKey`); with Shift they are a second each way, and a frame
+        // each way is , and . - the keys every web player gives it.
         const key = event.key;
         if (key === " " || key === "k" || key === "K") { togglePlay(controls); }
-        else if (key === "ArrowLeft") { stepFrame(controls, -1, event.shiftKey ? 1 : 0); }
-        else if (key === "ArrowRight") { stepFrame(controls, 1, event.shiftKey ? 1 : 0); }
+        else if (key === "ArrowUp") { stepVolume(controls, 1); }
+        else if (key === "ArrowDown") { stepVolume(controls, -1); }
+        else if (key === "ArrowLeft" && event.shiftKey) { stepFrame(controls, -1, 1); }
+        else if (key === "ArrowRight" && event.shiftKey) { stepFrame(controls, 1, 1); }
+        else if (key === "," || key === "<") { stepFrame(controls, -1); }
+        else if (key === "." || key === ">") { stepFrame(controls, 1); }
         else if (key === "l" || key === "L") { controls.loop.click(); }
         else if (key === "m" || key === "M") { controls.sound.click(); }
         else if (key === "f" || key === "F") { toggleFullscreen(controls); }
         else { return false; }
         event.preventDefault();
         event.stopPropagation();
+        // In full screen a key shows the controls, as a tap does, so what it
+        // changed can be seen.
+        wakeStage();
         return true;
     }
 
@@ -4206,9 +4267,9 @@ window.minipaintClipboard = (function () {
         bar.appendChild(fit);
 
         const steps = el("div", "minipaint-clip-output-steps minipaint-clip-output-show-only");
-        const prev = outputTool("prev", "Previous (↑ or Page Up)", function () { stepOutput(-1); });
+        const prev = outputTool("prev", "Previous (← or Page Up)", function () { stepOutput(-1); });
         const place = el("span", "minipaint-clip-output-count", "");
-        const next = outputTool("next", "Next (↓ or Page Down)", function () { stepOutput(1); });
+        const next = outputTool("next", "Next (→ or Page Down)", function () { stepOutput(1); });
         steps.appendChild(prev);
         steps.appendChild(place);
         steps.appendChild(next);
@@ -4380,6 +4441,8 @@ window.minipaintClipboard = (function () {
      *  the stage emptied, so nothing in a hidden view holds a video. */
     function leaveSlideshow() {
         stopPlayer();
+        forgetStageWake();
+        S.outputs.stageTap = null;
         if (S.outputs.controls && S.outputs.controls.forget) { S.outputs.controls.forget(); }
         S.outputs.controls = null;
         S.outputs.player = null;
@@ -5601,41 +5664,215 @@ window.minipaintClipboard = (function () {
         if (chosen && chosen.scrollIntoView) { chosen.scrollIntoView({ block: "nearest", inline: "nearest" }); }
     }
 
+    /* -- the stage: taps, swipes, and full screen's controls ----------------- */
+    //
+    // Asked for on 2026-12-01: "i need double tap a video (that is playing)
+    // to exi[t] back to gallery", and of full screen: "the video loops, can
+    // be pause toggled by tapping the screen (or space bar), swipe to go to
+    // next or stay o[n] current. Double tap takes me back to slide show ...
+    // I want the full screen to be the video fit the display in full screen,
+    // the controls should show up for 3 seconds when ever i tap, that way i
+    // can still scrub, but it should not take up space that should be used
+    // for the video."
+    //
+    // So a tap on the stage's picture plays and pauses, as it did, and two
+    // taps are a step back out - from full screen to the slideshow, from the
+    // slideshow to the gallery, the way Escape goes - with the first tap's
+    // play or pause put back, so a double tap changes the view and nothing
+    // else. A swipe follows the finger (or the mouse, for a remote desktop)
+    // and on letting go is the next or the previous output when it went far
+    // enough or fast enough, and slides back to the one on screen when not.
+    // In full screen the controls are drawn over the video, not under it,
+    // and only for STAGE_AWAKE_MS after a tap, a key or a mouse that moved
+    // (`wakeStage`); asleep they take neither room nor presses, so every tap
+    // reaches the video.
+
+    //: Full screen's controls, drawn for this long after the last tap.
+    const STAGE_AWAKE_MS = 3000;
+    const STAGE_AWAKE = "minipaint-clip-output-awake";
+    //: How far a press moves sideways before the picture follows it.
+    const SWIPE_FOLLOW_PX = 10;
+    //: A swipe let go of steps when it went a fifth of the stage (48 to 160
+    //: px), or a flick: at least SWIPE_PX at this many px a millisecond.
+    const SWIPE_SHARE = 0.2;
+    const SWIPE_MAX_PX = 160;
+    const SWIPE_FLICK = 0.4;
+
+    /** Full screen's controls drawn, for STAGE_AWAKE_MS from now. */
+    function wakeStage() {
+        const O = S.outputs;
+        const stage = O.stage;
+        if (!stage) { return; }
+        stage.classList.add(STAGE_AWAKE);
+        clearTimeout(O.awakeTimer);
+        O.awakeTimer = setTimeout(sleepStage, STAGE_AWAKE_MS);
+    }
+
+    /** Put away again - unless the timeline is held, which keeps them. */
+    function sleepStage() {
+        const O = S.outputs;
+        O.awakeTimer = 0;
+        if (O.controls && O.controls.scrubbing) { O.awakeTimer = setTimeout(sleepStage, STAGE_AWAKE_MS); return; }
+        if (O.stage) { O.stage.classList.remove(STAGE_AWAKE); }
+    }
+
+    function forgetStageWake() {
+        const O = S.outputs;
+        clearTimeout(O.awakeTimer);
+        O.awakeTimer = 0;
+        O.awakeAt = null;
+        if (O.stage) { O.stage.classList.remove(STAGE_AWAKE); }
+    }
+
+    /** Whether the stage's video is playing. */
+    function stagePlaying(controls) {
+        return !!controls && !controls.video.paused && !controls.video.ended;
+    }
+
+    /**
+     * A tap on the stage's picture: play or pause (its press has shown the
+     * controls, `watchStageSwipe`). Two this close in time and place: back out a step, with the first one's
+     * play or pause put back.
+     */
+    function onStageMediaClick(event) {
+        event.stopPropagation();
+        const O = S.outputs;
+        const media = event.currentTarget;
+        const controls = O.controls && O.controls.video === media ? O.controls : null;
+        const now = Date.now();
+        const last = O.stageTap;
+        const twice = !!last && last.media === media && now - last.at <= DOUBLE_TAP_MS
+            && Math.abs(event.clientX - last.x) <= DOUBLE_TAP_PX && Math.abs(event.clientY - last.y) <= DOUBLE_TAP_PX;
+        if (twice) {
+            O.stageTap = null;
+            event.preventDefault();
+            stageDoubleTap(controls, last.playing);
+            return;
+        }
+        O.stageTap = { media: media, at: now, x: event.clientX, y: event.clientY, playing: stagePlaying(controls) };
+        if (controls) { togglePlay(controls); }
+    }
+
+    /** Two taps on the stage: full screen to the slideshow, the slideshow to
+     *  the gallery - wherever full screen was opened from. */
+    function stageDoubleTap(controls, playing) {
+        const O = S.outputs;
+        if (inFullscreen()) {
+            if (controls && stagePlaying(controls) !== playing) { togglePlay(controls); }
+            O.fullFrom = "";
+            note("outputs: full screen left by a double tap");
+            leaveFullscreen();
+            return;
+        }
+        note("outputs: back to the gallery by a double tap");
+        setOutputsView("gallery", false);
+    }
+
+    /** The picture drawn where a swipe has taken it, held back past an end. */
+    function dragStage(swipe, dx) {
+        const media = swipe.media;
+        if (!media || !media.isConnected) { return; }
+        const O = S.outputs;
+        const at = O.position.has(O.chosen) ? O.position.get(O.chosen) : -1;
+        const beyond = (dx > 0 && at <= 0) || (dx < 0 && (at < 0 || at >= O.items.length - 1));
+        swipe.shift = beyond ? dx / 3 : dx;
+        media.style.transition = "none";
+        media.style.transform = "translateX(" + swipe.shift.toFixed(1) + "px)";
+    }
+
+    /** The picture back where it rests, slid there when it moved. */
+    function settleStage(media) {
+        if (!media || !media.style.transform) { return; }
+        media.style.transition = "transform 160ms ease-out";
+        media.style.transform = "";
+        setTimeout(function () { if (media.style.transform === "") { media.style.transition = ""; } }, 200);
+    }
+
+    /** How far a swipe has to go before it steps, on this stage. */
+    function swipeReach(stage) {
+        const width = stage && stage.clientWidth ? stage.clientWidth : 0;
+        return Math.max(SWIPE_PX, Math.min(SWIPE_MAX_PX, width * SWIPE_SHARE));
+    }
+
     /**
      * A sideways swipe on the stage steps through the list: the way through a
      * slideshow on a phone. A press that moved is not the tap that plays and
      * pauses, so its click is not let through.
      */
     function watchStageSwipe(stage) {
-        let start = null;
+        let swipe = null;
+        const media = function () { return stage.querySelector(".minipaint-clip-output-stage-media"); };
         // A drag of the mouse too: a remote desktop's touches arrive as one
         // ("swipe between them" from a phone driving the host). Its left
         // button only, and never on the controls drawn over the stage.
         stage.addEventListener("pointerdown", function (event) {
-            if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) { start = null; return; }
+            // Any press shows full screen's controls, on them or not, and is
+            // where the mouse rests now: only a move away from it wakes again.
+            S.outputs.awakeAt = { x: event.clientX, y: event.clientY };
+            wakeStage();
+            if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) { swipe = null; return; }
             if (event.target && event.target.closest
                 && event.target.closest(".minipaint-clip-player, .minipaint-clip-output-chrome, .minipaint-clip-output-caption, "
-                                        + ".minipaint-clip-confirm")) { start = null; return; }
-            start = { x: event.clientX, y: event.clientY, at: Date.now() };
+                                        + ".minipaint-clip-confirm")) { swipe = null; return; }
+            swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, at: Date.now(),
+                      following: false, shift: 0, media: media() };
             // No native drag of the picture or a selection under a mouse drag.
             if (event.pointerType === "mouse") { event.preventDefault(); }
+        });
+        stage.addEventListener("pointermove", function (event) {
+            if (!swipe || event.pointerId !== swipe.id) {
+                // A mouse that moved over a full screen shows its controls,
+                // as every player does; one resting does not.
+                if (event.pointerType === "mouse" && inFullscreen()) {
+                    const O = S.outputs;
+                    const from = O.awakeAt;
+                    if (!from || Math.abs(event.clientX - from.x) + Math.abs(event.clientY - from.y) >= 8) {
+                        O.awakeAt = { x: event.clientX, y: event.clientY };
+                        wakeStage();
+                    }
+                }
+                return;
+            }
+            const dx = event.clientX - swipe.x;
+            const dy = event.clientY - swipe.y;
+            if (!swipe.following) {
+                if (Math.abs(dx) < SWIPE_FOLLOW_PX || Math.abs(dx) <= Math.abs(dy) * 1.5) { return; }
+                swipe.following = true;
+                // Held by the stage from here, so a mouse let go outside it
+                // still ends the swipe and the picture is never left astray.
+                try { stage.setPointerCapture(event.pointerId); } catch (e) { /* gone already */ }
+            }
+            dragStage(swipe, dx);
+        });
+        stage.addEventListener("pointerup", function (event) {
+            if (!swipe || event.pointerId !== swipe.id) { return; }
+            const done = swipe;
+            swipe = null;
+            const dx = event.clientX - done.x;
+            const dy = event.clientY - done.y;
+            const sideways = Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5;
+            const took = Math.max(1, Date.now() - done.at);
+            const far = Math.abs(dx) >= swipeReach(stage) || Math.abs(dx) / took >= SWIPE_FLICK;
+            if (done.following || sideways) {
+                // Moved: not a tap, whatever it turns out to be.
+                S.outputs.swiped = Date.now();
+                S.outputs.stageTap = null;
+            }
+            if (sideways && far && stepOutput(dx < 0 ? 1 : -1)) { return; }
+            // Not far enough, or nothing that way: the one on screen stays.
+            settleStage(done.media);
+        });
+        stage.addEventListener("pointercancel", function (event) {
+            if (!swipe || event.pointerId !== swipe.id) { return; }
+            const done = swipe;
+            swipe = null;
+            settleStage(done.media);
         });
         if (!stage.dataset.watchFull) {
             stage.dataset.watchFull = "1";
             document.addEventListener("fullscreenchange", onStageFullscreen);
             document.addEventListener("webkitfullscreenchange", onStageFullscreen);
         }
-        stage.addEventListener("pointerup", function (event) {
-            if (!start) { return; }
-            const dx = event.clientX - start.x;
-            const dy = event.clientY - start.y;
-            start = null;
-            if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
-                S.outputs.swiped = Date.now();
-                stepOutput(dx < 0 ? 1 : -1);
-            }
-        });
-        stage.addEventListener("pointercancel", function () { start = null; });
         // The click a swipe ends with is not a tap.
         stage.addEventListener("click", function (event) {
             if (S.outputs.swiped && Date.now() - S.outputs.swiped < 400) {
@@ -5670,18 +5907,16 @@ window.minipaintClipboard = (function () {
             O.player = media;
             controls = buildPlayer(media, item);
             O.controls = controls;
-            // A press on the picture is play and pause, the way every video
-            // on a phone works. Only on the picture: the bar has its own.
-            media.addEventListener("click", function (event) {
-                event.stopPropagation();
-                togglePlay(controls);
-            });
             media.src = item.url;
         } else {
             media = el("img", "minipaint-clip-output-stage-media");
             media.alt = item.name;
             media.src = item.url;
         }
+        // A press on the picture is play and pause, the way every video on a
+        // phone works, and two are a step back out (`onStageMediaClick`).
+        // Only on the picture: the bar has its own.
+        media.addEventListener("click", onStageMediaClick);
         stage.appendChild(media);
         if (controls) {
             stage.appendChild(controls.root);
@@ -5759,13 +5994,13 @@ window.minipaintClipboard = (function () {
         previous.type = "button";
         previous.dataset.stage = "prev";
         previous.setAttribute("aria-label", "Previous video");
-        previous.title = "Previous (↑ or Page Up, or swipe right)";
+        previous.title = "Previous (← or Page Up, or swipe right)";
         previous.appendChild(chevron(true));
         const next = el("button", "minipaint-clip-output-chrome-nav minipaint-clip-output-chrome-next");
         next.type = "button";
         next.dataset.stage = "next";
         next.setAttribute("aria-label", "Next video");
-        next.title = "Next (↓ or Page Down, or swipe left)";
+        next.title = "Next (→ or Page Down, or swipe left)";
         next.appendChild(chevron(false));
         const bar = el("div", "minipaint-clip-output-chrome-bar");
         const where = el("span", "minipaint-clip-output-chrome-where", "");
@@ -5873,7 +6108,9 @@ window.minipaintClipboard = (function () {
         if (!stage) { return; }
         const on = inFullscreen();
         stage.classList.toggle("minipaint-clip-output-fullscreen", on);
-        if (on) { drawStageChrome(); return; }
+        // Shown as it opens, so what is there is seen, and then put away.
+        if (on) { drawStageChrome(); wakeStage(); return; }
+        forgetStageWake();
         if (O.fullFrom === "gallery" && outputsOpen() && O.view === "slideshow") {
             O.fullFrom = "";
             setOutputsView("gallery", false);
@@ -6033,11 +6270,15 @@ window.minipaintClipboard = (function () {
                 && O.view === "gallery"))) { return; }
         const key = event.key;
         if (O.view === "slideshow") {
-            if (key === "ArrowUp" || key === "PageUp") { stepOutput(-1); }
-            else if (key === "ArrowDown" || key === "PageDown") { stepOutput(1); }
+            // "left right for previous and next video, up down for audio
+            // volume" (the player's, `playerKey`). Page Up and Down step too.
+            const plain = !event.shiftKey;
+            if (key === "PageUp" || (key === "ArrowLeft" && plain)) { stepOutput(-1); }
+            else if (key === "PageDown" || (key === "ArrowRight" && plain)) { stepOutput(1); }
             else { playerKey(event); return; }
             event.preventDefault();
             event.stopPropagation();
+            wakeStage();
             return;
         }
         const columns = O.gallery.layout ? O.gallery.layout.columns : 1;

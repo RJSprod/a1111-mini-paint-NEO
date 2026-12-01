@@ -615,12 +615,18 @@ grid a line says what the selected video is, with Slideshow, Load, Send to WanGP
 LoRAs beside it. Every tile has a **full-screen button** in its corner (F does the same for the
 selected one), which puts that video full screen at once (below).
 The **slideshow** is the output in a stage with its own controls under it and a filmstrip of
-the sixty round it, stepped through with ‹ ›, ↑ ↓ or a sideways swipe - a finger's, or a drag
-of the mouse, which is what a remote desktop's swipe arrives as - in the gallery's order.
+the sixty round it, stepped through with ‹ ›, ← → or a sideways swipe - a finger's, or a drag
+of the mouse, which is what a remote desktop's swipe arrives as - in the gallery's order. The
+swipe follows the finger and slides back when it is too short. ↑ ↓ are the volume (remembered),
+Space plays and pauses, Shift with ← → is a second and , . a frame. A tap on the video plays
+and pauses it, and a **double tap** goes back to the gallery on that video.
 **Full screen, swiped through.** The stage goes full screen from a tile's corner button, the
-player's own Full screen or F, and **stays full screen from one video to the next**: a sideways
-swipe or drag, the arrows drawn at its sides, or ↑ ↓ step through the list, with a bar along the
-top saying where you are and choosing the order - **Newest** (newest to oldest by when each
+player's own Full screen or F, and **stays full screen from one video to the next**. It is the
+video alone, fitted to the screen: no caption, and the controls drawn over the video only for
+three seconds after a tap, a key or a moving mouse (and while the timeline is held), so a tap
+anywhere pauses or plays and shows them, and a **double tap** goes back to the slideshow. A
+sideways swipe or drag, the arrows drawn at its sides, or ← → step through the list, with a bar
+along the top saying where you are and choosing the order - **Newest** (newest to oldest by when each
 file was made), **Oldest**, or **Shuffle** (pressed again, a new shuffle) - the same order the
 gallery and the slideshow use, kept the same way. A video loops, as the player's Loop says (on
 until turned off). Leaving full screen opened from a gallery tile comes back to the gallery on

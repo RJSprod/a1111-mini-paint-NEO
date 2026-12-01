@@ -3550,6 +3550,250 @@ def check_a_video_goes_full_screen_and_is_swiped_through(r: Results, page) -> No
         shutil.rmtree(folder, ignore_errors=True)
 
 
+#: What full screen looks like: the video's box against the window, whether
+#: the caption and the controls are drawn, and what a press over the bar lands on.
+FULL_LOOK_JS = """() => {
+    const stage = document.querySelector('.minipaint-clip-output-stage');
+    const v = stage.querySelector('.minipaint-clip-output-stage-media');
+    const bar = stage.querySelector('.minipaint-clip-player');
+    const cap = stage.querySelector('.minipaint-clip-output-caption');
+    const next = stage.querySelector('.minipaint-clip-output-chrome-next');
+    const vb = v.getBoundingClientRect(), bb = bar.getBoundingClientRect();
+    const drawn = (e) => { const s = getComputedStyle(e); return s.visibility === 'visible' && Number(s.opacity) > 0.5; };
+    const hit = document.elementFromPoint(bb.left + bb.width / 2, bb.bottom - 4);
+    return { w: innerWidth, h: innerHeight,
+             video: [Math.round(vb.left), Math.round(vb.top), Math.round(vb.width), Math.round(vb.height)],
+             fit: getComputedStyle(v).objectFit, caption: getComputedStyle(cap).display,
+             bar: drawn(bar), next: drawn(next), over: bb.top >= vb.top - 1 && bb.bottom <= vb.bottom + 1,
+             foot: Math.round(innerHeight - bb.bottom), barWidth: Math.round(bb.width),
+             hit: hit === v ? 'video' : (hit && hit.closest && hit.closest('.minipaint-clip-player') ? 'controls' : String(hit && hit.className)),
+             awake: stage.classList.contains('minipaint-clip-output-awake'), cursor: getComputedStyle(stage).cursor };
+}"""
+
+
+def check_the_player_answers_taps_swipes_and_the_dpad(r: Results, page) -> None:
+    """Asked for on 2026-12-01: "i need double tap a video (that is playing)
+    to exi[t] back to gallery"; of full screen, "the video loops, can be pause
+    toggled by tapping the screen (or space bar), swipe to go to next or stay
+    o[n] current. Double tap takes me back to slide show ... I want the full
+    screen to be the video fit the display in full screen, the controls should
+    show up for 3 seconds when ever i tap, that way i can still scrub, but it
+    should not take up space that should be used for the video"; and "Make
+    dpad on keyboard impact the video playback, left right for previous and
+    next video, up down for audio volume".
+
+    Three real clips. A double tap on the slideshow's video is the gallery on
+    that video, two taps apart are two taps; full screen from a gallery tile
+    is the video alone, the window's size, with no caption and the controls
+    over it for three seconds from a tap, a key or a held timeline; a tap
+    pauses and plays; a short swipe slides back, a long one is the next video;
+    left and right step, up and down are the volume, remembered; and a double
+    tap leaves full screen for the slideshow with the video still playing,
+    wherever full screen was opened from.
+    """
+    from minipaint_neo.clipboard import config as clip_config
+    from minipaint_neo.clipboard import outputs
+
+    if not _ffmpeg():
+        r.check("real clips can be made for the player's tap and key checks", False, "no ffmpeg found")
+        return
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="minipaint-taps-"))
+    media = ".minipaint-clip-output-stage-media"
+    stage_full = "() => { const n = document.fullscreenElement; return !!n && n.classList.contains('minipaint-clip-output-stage'); }"
+    shown_name = """() => { const c = document.querySelector('.minipaint-clip-output-stage .minipaint-clip-output-name');
+        return c ? c.textContent : ''; }"""
+    playing = "() => { const v = document.querySelector('.minipaint-clip-output-stage-media'); return !!v && !v.paused; }"
+    state = "() => window.minipaintClipboard.debug().outputs"
+
+    def cell(name):
+        return f".minipaint-clip-output-cell[aria-label='{name}']"
+
+    def id_of(name):
+        return page.evaluate("s => document.querySelector(s).dataset.output", cell(name))
+
+    def make_it_play():
+        _video_ready(page)
+        if not page.evaluate(playing):
+            page.click(".minipaint-clip-player [data-control='play']")
+        page.wait_for_function(playing, timeout=5000)
+
+    try:
+        outputs.reset_for_tests()
+        folder.mkdir(parents=True, exist_ok=True)
+        clip_config.update(outputs_folder=str(folder))
+        made = []
+        base = time.time() - 3600
+        for index in range(3):
+            path = folder / f"tap{index}.webm"
+            try:
+                _real_clip(path)
+            except Exception as error:
+                r.check("the clips for the player's tap and key checks were made", False, f"{type(error).__name__}: {error}")
+                return
+            os.utime(path, (base + 60 * index, base + 60 * index))
+            made.append(str(path))
+        outputs.remember("8" * 16, made, request_id=PLAYER_REQUEST, model="A video model")
+        page.evaluate("() => localStorage.removeItem('minipaint-outputs-player:v1')")
+        before = page.evaluate("() => window.minipaintClipboard.debug().outputs.drawn")
+        page.evaluate("() => window.minipaintClipboard.openOutputs('gallery')")
+        page.wait_for_function("n => window.minipaintClipboard.debug().outputs.drawn > n", arg=before, timeout=8000)
+        page.evaluate("() => window.minipaintClipboard.setOutputsSort('newest')")
+        page.wait_for_selector(cell("tap1.webm") + " .minipaint-clip-output-expand", state="visible", timeout=8000)
+        middle = id_of("tap1.webm")
+
+        # The slideshow: two taps apart are two taps, two together the gallery.
+        page.dblclick(cell("tap1.webm"))
+        make_it_play()
+        page.click(media)
+        page.wait_for_timeout(500)
+        page.click(media)
+        page.wait_for_timeout(500)
+        r.check("two taps on the slideshow's video further apart than a double tap pause it and play it, and stay",
+                page.evaluate(state)["view"] == "slideshow" and page.evaluate(playing), str(page.evaluate(state)["view"]))
+        page.dblclick(media)
+        page.wait_for_timeout(500)
+        now = page.evaluate(state)
+        r.check("a double tap on the playing video goes back to the gallery, on that video, and lets it go",
+                now["view"] == "gallery" and now["chosen"] == middle
+                and not page.evaluate("() => !!document.querySelector('.minipaint-clip-output-stage video')"),
+                str({"view": now["view"], "chosen": now["chosen"]}))
+
+        # Full screen from the gallery: the video alone, fitted, the controls over it for a moment.
+        page.click(cell("tap1.webm") + " .minipaint-clip-output-expand")
+        page.wait_for_timeout(500)
+        make_it_play()
+        look = page.evaluate(FULL_LOOK_JS)
+        r.check("full screen is the video alone, the size of the window, fitted to it, with no caption under it",
+                page.evaluate(stage_full) and look["video"] == [0, 0, look["w"], look["h"]] and look["fit"] == "contain"
+                and look["caption"] == "none", str(look))
+        r.check("and as it opens the controls are drawn over the video, along its foot, taking none of its room",
+                look["awake"] and look["bar"] and look["over"] and look["hit"] == "controls"
+                and look["foot"] == 0 and look["barWidth"] == look["w"], str(look))
+        page.wait_for_timeout(3500)
+        look = page.evaluate(FULL_LOOK_JS)
+        r.check("three seconds later they are put away: not drawn, not pressable, no arrows, no pointer",
+                not look["awake"] and not look["bar"] and not look["next"] and look["hit"] == "video"
+                and look["cursor"] == "none", str(look))
+
+        size = page.viewport_size or {"width": 1400, "height": 950}
+        cx, cy = size["width"] / 2, size["height"] / 2
+        # Moved to where the tap below lands, so the tap moves nothing and
+        # shows the controls by its press alone.
+        page.mouse.move(cx, cy, steps=4)
+        page.wait_for_timeout(450)
+        r.check("a mouse moving over it shows them too, without pausing it",
+                page.evaluate(FULL_LOOK_JS)["bar"] and page.evaluate(playing))
+        page.wait_for_timeout(3200)
+        page.mouse.click(cx, cy)
+        page.wait_for_timeout(450)
+        look = page.evaluate(FULL_LOOK_JS)
+        r.check("a tap anywhere pauses it and shows the controls",
+                not page.evaluate(playing) and look["awake"] and look["bar"] and look["next"], str(look))
+        page.mouse.click(cx, cy)
+        page.wait_for_timeout(450)
+        r.check("and the next tap plays it again", page.evaluate(playing) and page.evaluate(stage_full))
+
+        # Held on the timeline, the controls stay; let go, they go three seconds later.
+        scrub = page.evaluate("""() => { const b = document.querySelector('.minipaint-clip-player-scrub').getBoundingClientRect();
+            return [b.left + b.width / 2, b.top + b.height / 2]; }""")
+        page.mouse.move(scrub[0], scrub[1])
+        page.mouse.down()
+        page.wait_for_timeout(3500)
+        held = page.evaluate(FULL_LOOK_JS)["bar"]
+        page.mouse.up()
+        page.wait_for_timeout(3500)
+        r.check("held on the timeline the controls stay, so it can be scrubbed; let go, they are put away",
+                held is True and page.evaluate(FULL_LOOK_JS)["bar"] is False, str(held))
+        if not page.evaluate(playing):
+            page.keyboard.press("k")
+            page.wait_for_timeout(300)
+
+        # A swipe follows the finger; not far enough, it slides back.
+        page.mouse.move(cx + 40, cy)
+        page.mouse.down()
+        page.mouse.move(cx - 40, cy, steps=8)
+        page.wait_for_timeout(350)
+        following = page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').style.transform")
+        page.mouse.up()
+        page.wait_for_timeout(500)
+        r.check("a short swipe moves the video with it and then slides it back: the same video, still playing, still full screen",
+                "translateX(-80" in following and page.evaluate(shown_name) == "tap1.webm"
+                and page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').style.transform") == ""
+                and page.evaluate(playing) and page.evaluate(stage_full), following)
+        page.mouse.move(cx + 150, cy)
+        page.mouse.down()
+        page.mouse.move(cx - 150, cy, steps=8)
+        page.mouse.up()
+        page.wait_for_timeout(600)
+        r.check("a long one is the next video, still full screen", page.evaluate(shown_name) == "tap0.webm"
+                and page.evaluate(stage_full), page.evaluate(shown_name))
+
+        # The d-pad.
+        page.wait_for_timeout(3500)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(500)
+        left = {"name": page.evaluate(shown_name), "bar": page.evaluate(FULL_LOOK_JS)["bar"]}
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(500)
+        r.check("left is the previous video and right the next, showing the controls for a moment",
+                left == {"name": "tap1.webm", "bar": True} and page.evaluate(shown_name) == "tap0.webm", str(left))
+        _video_ready(page)
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowDown")
+        page.wait_for_timeout(200)
+        down = page.evaluate("""() => { const v = document.querySelector('.minipaint-clip-output-stage-media');
+            const l = document.querySelector('.minipaint-clip-player-volume');
+            return { volume: v.volume, said: l.hidden ? '' : l.textContent,
+                     kept: JSON.parse(localStorage.getItem('minipaint-outputs-player:v1') || '{}').volume }; }""")
+        page.keyboard.press("ArrowUp")
+        page.wait_for_timeout(200)
+        up = page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').volume")
+        r.check("down is the volume down a step at a time, said beside the time and remembered; up is up again",
+                abs(down["volume"] - 0.8) < 0.001 and down["said"] == "Volume 80%" and down["kept"] == 0.8
+                and abs(up - 0.9) < 0.001 and page.evaluate(shown_name) == "tap0.webm", str({"down": down, "up": up}))
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(600)
+        _video_ready(page)
+        r.check("and the next video plays at that volume",
+                page.evaluate(shown_name) == "tap1.webm"
+                and abs(page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').volume") - 0.9) < 0.001)
+        page.evaluate("() => { const v = document.querySelector('.minipaint-clip-output-stage-media'); v.pause(); v.currentTime = 0.25; }")
+        page.wait_for_timeout(300)
+        page.keyboard.press("Shift+ArrowRight")
+        page.wait_for_timeout(300)
+        second = page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').currentTime")
+        page.keyboard.press(".")
+        page.wait_for_timeout(300)
+        frame = page.evaluate("() => document.querySelector('.minipaint-clip-output-stage-media').currentTime")
+        r.check("Shift with an arrow is a second, and . a frame, on the same video",
+                abs(second - 1.25) < 0.05 and abs(frame - (1.25 + 1 / CLIP_FPS)) < 0.02
+                and page.evaluate(shown_name) == "tap1.webm", str({"second": second, "frame": frame}))
+        page.keyboard.press("k")
+        page.wait_for_function(playing, timeout=5000)
+
+        # A double tap: out of full screen into the slideshow, though it came from the gallery.
+        page.dblclick(media)
+        page.wait_for_timeout(700)
+        now = page.evaluate(state)
+        r.check("a double tap leaves full screen for the slideshow, still playing, though it was opened from the gallery",
+                not page.evaluate(stage_full) and now["view"] == "slideshow" and now["chosen"] == middle
+                and page.evaluate(playing), str({"view": now["view"], "playing": page.evaluate(playing)}))
+        page.dblclick(media)
+        page.wait_for_timeout(500)
+        r.check("and another goes back to the gallery", page.evaluate(state)["view"] == "gallery")
+    finally:
+        page.evaluate("""() => {
+            if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); }
+            localStorage.removeItem('minipaint-outputs-player:v1');
+            window.minipaintClipboard.setOutputsView('gallery');
+            window.minipaintClipboard.closeOutputs();
+        }""")
+        page.wait_for_timeout(300)
+        outputs.reset_for_tests()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def check_an_output_sends_its_settings_to_wangp(r: Results, page) -> None:
     """Asked for: "the ability to send a video from this view to wan2gp to
     load its settings! Using this option should be a new send button in the
@@ -7239,6 +7483,8 @@ def run() -> Results:
                     ("check_an_output_loads_its_recipe", lambda: check_an_output_loads_its_recipe(r, page)),
                     ("check_a_video_goes_full_screen_and_is_swiped_through",
                      lambda: check_a_video_goes_full_screen_and_is_swiped_through(r, page)),
+                    ("check_the_player_answers_taps_swipes_and_the_dpad",
+                     lambda: check_the_player_answers_taps_swipes_and_the_dpad(r, page)),
                     ("check_an_output_sends_its_settings_to_wangp", lambda: check_an_output_sends_its_settings_to_wangp(r, page)),
                     ("check_an_output_sends_its_prompt_and_loras_to_wangp",
                      lambda: check_an_output_sends_its_prompt_and_loras_to_wangp(r, page)),

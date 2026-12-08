@@ -31,10 +31,12 @@ Gradio applies it the way it applies a human upload. The theme is injected
 here too, in its own try/catch, because a stylesheet that fails to apply must
 not take image handoff with it; and so is the compact layout (bridge 1.11.0),
 which hides WanGP's own header while the parent's focus mode gives the tab the
-window, and the studio (bridge 1.15.0, laid out again in 1.15.1), which shows
-WanGP's prompt alone in one column and its Generate, progress and gallery in
-the other, and nothing else - presentation again, touching no value and no
-event.
+window, and the studio (bridge 1.15.0, laid out again in 1.15.1 and 1.20.0),
+which shows WanGP's prompt, a room for the Forge Assistant's conversation, the
+frames and references, the sizes and the LoRAs in one column and the gallery,
+the queue and its history, the progress and Generate in the other, scrolled one
+column after the other, and nothing else - presentation again, touching no
+value and no event.
 
 The script is generated from Python so that the protocol constants have one
 definition rather than two: they are interpolated as JSON from ``protocol``.
@@ -106,11 +108,12 @@ LAYOUT_ATTRIBUTE = "data-minipaint-layout"
 #: On every element the compact layout took out, naming which part it is.
 CHROME_ATTRIBUTE = "data-minipaint-chrome"
 
-#: The studio layout (bridge 1.15.0, laid out again in 1.15.1): the compact
-#: page cut down to what the Forge Assistant's super focus asks for - WanGP's
-#: prompt alone in one column, its box as tall as the column, and its Generate,
-#: its progress and its gallery in the other, a divider between them that the
-#: person drags. Found from the same anchor, and inside the generator form by
+#: The studio layout (bridge 1.15.0, laid out again in 1.15.1 and 1.20.0): the
+#: compact page cut down to what the Forge Assistant's super focus asks for -
+#: WanGP's prompt and what 1.20.0 keeps with it (STUDIO_MEDIA_CLASS) in one
+#: column, and its gallery, its queues, its progress and its Generate in the
+#: other, a divider between them that the person drags, the page scrolled one
+#: column after the other. Found from the same anchor, and inside the generator form by
 #: what WanGP itself names: the two prompt boxes by the ids wgp.py gives them
 #: (``PROMPT_ADVANCED_ELEM_ID``, ``PROMPT_WIZARD_ELEM_ID``), the progress and
 #: the action bar by the classes it gives them. Everything between the two
@@ -146,6 +149,42 @@ STUDIO_PROMPT_HEIGHT_PROPERTY = "--minipaint-studio-prompt-height"
 #: The smallest the gallery is drawn, and what it leaves under itself.
 STUDIO_GALLERY_MIN_PX = 240
 STUDIO_GALLERY_MARGIN_PX = 12
+
+#: The studio's own room (bridge 1.20.0): what else of WanGP's form it keeps,
+#: each found by what WanGP or a plugin names it. The first and last frames
+#: and the references are WanGP's image galleries (``AdvancedMediaGallery``,
+#: shared/gradio/gallery.py), in the blocks before the prompt that hold one -
+#: the image prompt column's two galleries the first and last frames, in that
+#: order, any other the references; the size, the frames and the steps run
+#: from the block holding the resolution picker to Advanced Mode's tabs, its
+#: switch left out; the LoRAs are the tab that holds the LoRA browser
+#: (Wan2GP_lora) or, without it, WanGP's LoRA multipliers box (wgp.py gives it
+#: ``wangp-<tab>-lora-multipliers``), shown whether or not Advanced Mode is
+#: on; the queue is the block holding WanGP's queue (``queue_html_container``)
+#: and the Queue History the block Wan2GP_lora classes for it. Both are
+#: collapsible: they are WanGP's and the plugin's own accordions.
+STUDIO_MEDIA_CLASS = "adv-media-gallery"
+STUDIO_SIZES_CLASS = "resolution-picker-row"
+STUDIO_TOOLS_CLASS = "wangp-settings-tools"
+STUDIO_LORA_HOST_CLASS = "wgp-lora-browser-host"
+STUDIO_LORA_MULTIPLIERS_SUFFIX = "-lora-multipliers"
+STUDIO_QUEUE_ID = "queue_html_container"
+STUDIO_HISTORY_CLASS = "wgp-queue-history"
+#: The room the Forge Assistant's conversation is drawn in, under the prompt:
+#: never shorter than this, and as tall as the window leaves under the prompt.
+#: The prompt box beside it is this share of the window, inside its bounds.
+STUDIO_CHAT_MIN_PX = 320
+STUDIO_PROMPT_SHARE = 0.22
+STUDIO_PROMPT_MAX_PX = 400
+#: Narrower than STUDIO_STACK_BELOW_PX the studio is a page at a time, from a
+#: bar of its own: the conversation, the prompt and what it is set with, and
+#: the gallery with the queues - the progress and Generate on every page. The
+#: page is this browser's, kept under STUDIO_PAGE_KEY; on ``<html>`` as
+#: STUDIO_PAGE_ATTRIBUTE while the studio is a page at a time.
+STUDIO_PAGES = ("chat", "prompt", "watch")
+STUDIO_PAGE_LABELS = ("Chat", "Prompt", "Watch")
+STUDIO_PAGE_KEY = "minipaint-wangp:studio-page"
+STUDIO_PAGE_ATTRIBUTE = "data-minipaint-studio-page"
 
 #: What ``.then(js=...)`` runs with the acknowledgement textbox's value. It
 #: names one method on one object and swallows its own failures, so a bridge
@@ -232,6 +271,21 @@ def configuration(theme_css: str = "") -> dict:
         "studioPromptHeightProperty": STUDIO_PROMPT_HEIGHT_PROPERTY,
         "studioGalleryMinPx": STUDIO_GALLERY_MIN_PX,
         "studioGalleryMarginPx": STUDIO_GALLERY_MARGIN_PX,
+        # The studio's own room (bridge 1.20.0). See STUDIO_MEDIA_CLASS.
+        "studioMediaClass": STUDIO_MEDIA_CLASS,
+        "studioSizesClass": STUDIO_SIZES_CLASS,
+        "studioToolsClass": STUDIO_TOOLS_CLASS,
+        "studioLoraHostClass": STUDIO_LORA_HOST_CLASS,
+        "studioLoraMultipliersSuffix": STUDIO_LORA_MULTIPLIERS_SUFFIX,
+        "studioQueueId": STUDIO_QUEUE_ID,
+        "studioHistoryClass": STUDIO_HISTORY_CLASS,
+        "studioChatMinPx": STUDIO_CHAT_MIN_PX,
+        "studioPromptShare": STUDIO_PROMPT_SHARE,
+        "studioPromptMaxPx": STUDIO_PROMPT_MAX_PX,
+        "studioPages": list(STUDIO_PAGES),
+        "studioPageLabels": list(STUDIO_PAGE_LABELS),
+        "studioPageKey": STUDIO_PAGE_KEY,
+        "studioPageAttribute": STUDIO_PAGE_ATTRIBUTE,
         # THEME_STATE's vocabulary, so the script applies a theme exactly as
         # protocol.normalize_theme would: the modes, the skins, the palette's
         # slots and the one shape a colour may have.
@@ -423,6 +477,10 @@ _SCRIPT = r"""
   var studio = null;
   var studioHeld = [];
   var studioMarked = [];
+  // The conversation's room (bridge 1.20.0): made once, and kept aside while
+  // no studio shows it, so that what the Forge Assistant drew in it is there
+  // again in the next one.
+  var studioSlot = null;
 
   function log(message) {
     try { if (typeof console !== "undefined" && console.debug) { console.debug("[minipaint bridge] " + message); } }
@@ -1377,28 +1435,47 @@ __MINIPAINT_FRAME_WRAPPER__
     }
   }
 
-  // -- the studio layout (bridge 1.15.0, laid out again in 1.15.1) ---------------
+  // -- the studio layout (bridge 1.15.0; laid out again in 1.15.1 and 1.20.0) ----
   //
-  // The Forge Assistant's super focus: WanGP's page as its prompt alone in one
-  // column - the box as tall as the column, scrolling inside itself - and its
-  // Generate, its progress and its gallery (the video playing and the strip
-  // under it) in the other, a divider between the two that the person drags,
-  // and nothing else. On top of the compact layout.
+  // The Forge Assistant's super focus: WanGP's page as a studio of two
+  // columns, a divider between them that the person drags, and nothing else.
+  // The left column is WanGP's settings column with only what a person
+  // writes and sets in it - the prompt; a room for the Forge Assistant's
+  // conversation (the bridge's own, studioChat); the first and last frames
+  // and the references; the size, the frames and the steps; the LoRAs - in
+  // that order. The right column is WanGP's actions column with only its
+  // gallery (the video playing and the strip under it), its queue and the
+  // Queue History under it (WanGP's and the plugin's own accordions, so both
+  // fold), its progress and its Generate, in that order, Generate held at the
+  // window's foot. One scroller moves the two in turn (bridge 1.20.0): the
+  // left column until its end is in the window, then the right one; the two
+  // never move together.
   //
-  // Nothing moves. The generator form's row becomes a grid. Its settings
-  // column is the left column, spanning every row, with everything in it but
-  // the prompt taken out; its actions column is `display: contents`, so the
-  // three blocks kept from it are placed in the grid's right column where they
-  // already are in the document, the gallery on the last row, which takes
-  // what the window has left. Every other block of the form, what WanGP has
-  // around it and Gradio's footer are taken out the compact layout's way (an
-  // inline `display: none !important`, marked "settings", "details", "around"
-  // or "footer"); every declaration written on a kept element is written
-  // inline with !important and recorded with what was there before, so
-  // leaving puts each one back as it was. The prompt box's height is the one
-  // thing set from a stylesheet - from a custom property on the row - because
-  // Gradio writes the box's height inline as it is typed in. The divider is
-  // the one element of the bridge's own, and goes with the studio.
+  // Nothing of WanGP's moves in the document. The generator form's row
+  // becomes a grid with each column placed in it where it is, the blocks each
+  // keeps shown in the studio's order by `order`, everything else of the form,
+  // what WanGP has around it and Gradio's footer taken out the compact
+  // layout's way (an inline `display: none !important`, marked "settings",
+  // "details", "around" or "footer"). Every declaration written on a kept
+  // element is written inline with !important and recorded with what was
+  // there before, so leaving puts each one back as it was. The LoRAs are the
+  // one tab of WanGP's Advanced Mode tabs kept, shown whether or not Advanced
+  // Mode is on; Gradio writes a tab panel's display inline whenever a tab is
+  // chosen, so what the studio holds there is written again whenever Gradio
+  // writes over it (pinStyle). The prompt box's height is set from a
+  // stylesheet - from a custom property on the row - because Gradio writes
+  // the box's height inline as it is typed in. The bridge's own elements -
+  // the conversation's room, the divider and, on a phone, its page bar - go
+  // with the studio; the room is kept, emptied of nothing, for the next one.
+  //
+  // Narrower than CONFIG.studioStackBelowPx the studio is a page at a time,
+  // chosen from a bar of the bridge's own along the window's top: Chat (the
+  // conversation), Prompt (the prompt and what it is set with) and Watch (the
+  // gallery and the queues), the progress and Generate fixed at the window's
+  // foot on every page, and a dot on Watch while a new output waits there.
+
+  var STUDIO_ORDER = { prompt: 10, chat: 20, inputs: 30, sizes: 40, loras: 50,
+                       gallery: 10, queue: 20, history: 30, progress: 40, actions: 50 };
 
   function holderOf(parent, className) {
     var found = null;
@@ -1408,6 +1485,28 @@ __MINIPAINT_FRAME_WRAPPER__
 
   function hasClass(element, name) {
     return !!(element && element.classList && element.classList.contains(name));
+  }
+
+  // Whether an element is, or holds, what a selector names.
+  function holds(element, selector) {
+    if (!element) { return false; }
+    try {
+      return (typeof element.matches === "function" && element.matches(selector)) || !!element.querySelector(selector);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // A block whose only controls are check boxes: Advanced Mode's switch,
+  // which the studio has no use for - its LoRAs are shown either way.
+  function onlyCheckboxes(element) {
+    var controls = [];
+    try { controls = element.querySelectorAll("input, textarea, select, button"); } catch (error) { controls = []; }
+    if (!controls.length) { return false; }
+    for (var i = 0; i < controls.length; i += 1) {
+      if (controls[i].tagName !== "INPUT" || String(controls[i].type).toLowerCase() !== "checkbox") { return false; }
+    }
+    return true;
   }
 
   // The generator form's row - the nearest row around the gallery tabs whose
@@ -1440,18 +1539,66 @@ __MINIPAINT_FRAME_WRAPPER__
     if (first === -1) { return "prompt"; }
 
     var prompts = kids.slice(first, last + 1);
+    // The first and last frames and the references: the blocks before the
+    // prompt that hold one of WanGP's image galleries.
+    var inputs = kids.slice(0, first).filter(function (kid) { return holds(kid, "." + CONFIG.studioMediaClass); });
+    // The size, the frames and the steps: from the block holding the
+    // resolution picker to Advanced Mode's tabs, its switch left out.
+    var sizes = [];
+    var opened = false;
+    for (var s = last + 1; s < kids.length; s += 1) {
+      if (!opened && !holds(kids[s], "." + CONFIG.studioSizesClass)) { continue; }
+      if (holds(kids[s], ".tabs") || holds(kids[s], "." + CONFIG.studioToolsClass)) { break; }
+      opened = true;
+      if (!onlyCheckboxes(kids[s])) { sizes.push(kids[s]); }
+    }
+    // The LoRAs: the block holding the LoRA browser, or WanGP's multipliers
+    // box without it, and inside it the tab that holds them - each element
+    // from that tab up shown whatever Gradio or Advanced Mode says, and
+    // everything beside each of them (the tab strip, the other tabs) out.
+    var host = null;
+    try {
+      host = settings.querySelector("." + CONFIG.studioLoraHostClass)
+        || settings.querySelector("[id$='" + CONFIG.studioLoraMultipliersSuffix + "']");
+    } catch (error) { host = null; }
+    var loras = host ? childHolding(settings, host) : null;
+    if (loras && (prompts.indexOf(loras) !== -1 || inputs.indexOf(loras) !== -1 || sizes.indexOf(loras) !== -1)) { loras = null; }
+    var lift = [];
+    if (loras) {
+      var panel = typeof host.closest === "function" ? host.closest(".tabitem, [role='tabpanel']") : null;
+      for (var up = panel && loras.contains(panel) ? panel : null; up && up !== settings; up = up.parentElement) { lift.push(up); }
+    }
+
     var gallery = childHolding(actions, anchor);
     var generate = holderOf(actions, CONFIG.studioActionsClass);
     var progress = holderOf(actions, CONFIG.studioProgressClass);
-    var kept = prompts.concat([gallery, generate, progress]);
+    var queue = null;
+    try {
+      var list = actions.querySelector("#" + CONFIG.studioQueueId);
+      queue = list ? childHolding(actions, list) : null;
+    } catch (error) { queue = null; }
+    var history = holderOf(actions, CONFIG.studioHistoryClass);
+    var right = [];
+    [gallery, queue, history, progress, generate].forEach(function (part) {
+      if (part && right.indexOf(part) === -1) { right.push(part); }
+    });
+
+    var kept = prompts.concat(inputs, sizes, loras ? [loras] : []);
     var hide = [];
+    var taken = [];
     var push = function (element, part) {
       for (var j = 0; j < hide.length; j += 1) { if (hide[j][0] === element) { return; } }
       hide.push([element, part]);
     };
-    kids.forEach(function (kid) { if (prompts.indexOf(kid) === -1) { push(kid, "settings"); } });
+    kids.forEach(function (kid) { if (kept.indexOf(kid) === -1) { push(kid, "settings"); } });
+    for (var l = 0; l + 1 < lift.length; l += 1) {
+      var level = lift[l];
+      Array.prototype.slice.call(level.parentElement.children).forEach(function (sibling) {
+        if (sibling !== level) { push(sibling, "settings"); taken.push(sibling); }
+      });
+    }
     Array.prototype.slice.call(actions.children).forEach(function (kid) {
-      if (kept.indexOf(kid) === -1) { push(kid, "details"); }
+      if (right.indexOf(kid) === -1) { push(kid, "details"); }
     });
     // Around the form, up to the tab's own column: whatever WanGP puts beside
     // the form or after it there. What sits before it in that column is the
@@ -1459,12 +1606,12 @@ __MINIPAINT_FRAME_WRAPPER__
     var tabpanel = anchor.parentElement && typeof anchor.parentElement.closest === "function"
       ? anchor.parentElement.closest("[role='tabpanel'], .tabitem") : null;
     var column = tabpanel ? childHolding(tabpanel, anchor) : null;
-    for (var up = row; column && up && up !== column && up.parentElement; up = up.parentElement) {
+    for (var walk = row; column && walk && walk !== column && walk.parentElement; walk = walk.parentElement) {
       var seen = false;
-      var siblings = Array.prototype.slice.call(up.parentElement.children);
+      var siblings = Array.prototype.slice.call(walk.parentElement.children);
       for (var k = 0; k < siblings.length; k += 1) {
-        if (siblings[k] === up) { seen = true; continue; }
-        if (up.parentElement === column && !seen) { continue; }
+        if (siblings[k] === walk) { seen = true; continue; }
+        if (walk.parentElement === column && !seen) { continue; }
         if (siblings[k] !== settings && siblings[k] !== actions) { push(siblings[k], "around"); }
       }
     }
@@ -1475,7 +1622,8 @@ __MINIPAINT_FRAME_WRAPPER__
     var media = null;
     try { media = anchor.querySelector("#gallery"); } catch (error) { media = null; }
     return {
-      row: row, settings: settings, actions: actions, prompts: prompts, gallery: gallery,
+      row: row, settings: settings, actions: actions, prompts: prompts, inputs: inputs, sizes: sizes,
+      loras: loras, lift: lift, taken: taken, gallery: gallery, queue: queue, history: history,
       generate: generate, progress: progress, media: media, hide: hide,
       missing: !generate ? "actions" : (!progress ? "progress" : "")
     };
@@ -1489,11 +1637,45 @@ __MINIPAINT_FRAME_WRAPPER__
   }
 
   // A declaration the studio already holds, written again: no new record,
-  // and nothing written when it is what is there.
+  // and nothing written when it is what is there. A null takes the studio's
+  // declaration off, for the stylesheet's to apply (its own is put back when
+  // the studio ends).
   function restyle(element, name, value) {
     if (!element || !element.style) { return; }
+    if (value === null) {
+      if (element.style.getPropertyValue(name)) { element.style.removeProperty(name); }
+      return;
+    }
     if (element.style.getPropertyValue(name) === value && element.style.getPropertyPriority(name) === "important") { return; }
     element.style.setProperty(name, value, "important");
+  }
+
+  // A declaration Gradio writes again by itself - a tab panel's display - is
+  // pinned: held like any other, and written again whenever Gradio writes
+  // over it. Pinned again, it takes the new value.
+  function pinStyle(element, name, value) {
+    if (!studio || !element || !element.style) { return; }
+    for (var i = 0; i < studio.pins.length; i += 1) {
+      if (studio.pins[i].element === element && studio.pins[i].name === name) {
+        studio.pins[i].value = value;
+        restyle(element, name, value);
+        return;
+      }
+    }
+    holdStyle(element, name, value);
+    studio.pins.push({ element: element, name: name, value: value });
+    guardStudioElement(element);
+  }
+
+  function guardStudioElement(element) {
+    if (!studio || !studio.guard) { return; }
+    try { studio.guard.observe(element, { attributes: true, attributeFilter: ["style"] }); } catch (error) {}
+  }
+
+  function guardStudio() {
+    if (!studio) { return; }
+    for (var i = 0; i < studio.pins.length; i += 1) { restyle(studio.pins[i].element, studio.pins[i].name, studio.pins[i].value); }
+    for (var j = 0; j < studio.taken.length; j += 1) { restyle(studio.taken[j], "display", "none"); }
   }
 
   function markStudio(element, part) {
@@ -1509,6 +1691,12 @@ __MINIPAINT_FRAME_WRAPPER__
   function saveSplit() {
     if (!studio) { return; }
     try { window.localStorage.setItem(CONFIG.studioSplitKey, String(Math.round(studio.split * 1000) / 1000)); } catch (error) {}
+  }
+
+  function storedPage() {
+    var value = "";
+    try { value = String(window.localStorage.getItem(CONFIG.studioPageKey) || ""); } catch (error) { value = ""; }
+    return CONFIG.studioPages.indexOf(value) === -1 ? CONFIG.studioPages[0] : value;
   }
 
   function rowWidth() {
@@ -1529,7 +1717,19 @@ __MINIPAINT_FRAME_WRAPPER__
 
   function studioStyleSheet() {
     if (document.getElementById("minipaint-bridge-studio")) { return; }
-    var divider = "[" + CONFIG.studioAttribute + "='divider']";
+    var at = function (part) { return "[" + CONFIG.studioAttribute + "='" + part + "']"; };
+    var studioRoot = "html[" + CONFIG.layoutAttribute + "='studio']";
+    var divider = at("divider");
+    // A page at a time: what each page leaves out of WanGP's blocks (the
+    // bridge's own elements and the two columns are shown and hidden inline).
+    var away = { chat: ["prompt", "inputs", "sizes", "gallery", "queue", "history"],
+                 prompt: ["gallery", "queue", "history"], watch: [] };
+    var rules = [];
+    CONFIG.studioPages.forEach(function (page) {
+      (away[page] || []).forEach(function (part) {
+        rules.push(studioRoot + "[" + CONFIG.studioPageAttribute + "='" + page + "'] " + at(part));
+      });
+    });
     var tag = document.createElement("style");
     tag.id = "minipaint-bridge-studio";
     tag.textContent = divider + "::before { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px;"
@@ -1539,22 +1739,40 @@ __MINIPAINT_FRAME_WRAPPER__
       + divider + ":focus { outline: none; }\n"
       // The prompt box, as tall as the studio says, whatever Gradio writes on
       // it as it is typed in, scrolling inside itself; its height is the
-      // divider's business no more than its width is the person's.
+      // studio's business no more than its width is the person's.
       + CONFIG.studioPromptIds.map(function (id) {
-        return "html[" + CONFIG.layoutAttribute + "='studio'] [" + CONFIG.studioAttribute + "='settings-column'] #" + id + " textarea";
+        return studioRoot + " [" + CONFIG.studioAttribute + "='settings-column'] #" + id + " textarea";
       }).join(",\n") + " { height: var(" + CONFIG.studioPromptHeightProperty + ", auto) !important;"
-      + " max-height: none !important; min-height: 0 !important; resize: none !important; overflow-y: auto !important; }\n";
+      + " max-height: none !important; min-height: 0 !important; resize: none !important; overflow-y: auto !important; }\n"
+      + (rules.length ? rules.join(",\n") + " { display: none !important; }\n" : "")
+      // The page bar: three buttons the width of the window, the chosen one
+      // in the page's accent.
+      + at("pages") + " { gap: 6px; padding: 6px 8px; box-sizing: border-box;"
+      + " background: var(--body-background-fill, var(--background-fill-primary, #0b0f19));"
+      + " border-bottom: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.4)); }\n"
+      + at("pages") + " button { flex: 1 1 0; min-width: 0; position: relative; padding: 8px 4px; margin: 0;"
+      + " border: 1px solid var(--border-color-primary, rgba(127, 127, 127, 0.4)); border-radius: var(--radius-lg, 8px);"
+      + " background: transparent; color: inherit; font: inherit; cursor: pointer; }\n"
+      + at("pages") + " button[aria-selected='true'] { border-color: var(--color-accent, #2563eb);"
+      + " background: var(--color-accent-soft, rgba(37, 99, 235, 0.15)); }\n"
+      + at("badge") + " { position: absolute; top: 5px; right: 7px; width: 8px; height: 8px; border-radius: 50%;"
+      + " background: var(--color-accent, #2563eb); }\n"
+      + at("badge") + "[hidden] { display: none !important; }\n";
     (document.head || document.documentElement).appendChild(tag);
   }
 
   function arrangeStudio(found, back) {
-    var right = [];
-    if (found.generate) { right.push(found.generate); }
-    if (found.progress) { right.push(found.progress); }
-    right.push(found.gallery);
-    studio = { row: found.row, settings: found.settings, prompts: found.prompts, right: right, gallery: found.gallery,
-               media: found.media, divider: null, split: storedSplit(), stacked: null, frame: 0, drag: null, watch: null,
-               scrolled: back || 0 };
+    studio = {
+      row: found.row, settings: found.settings, actions: found.actions, prompts: found.prompts, inputs: found.inputs,
+      sizes: found.sizes, loras: found.loras, gallery: found.gallery, queue: found.queue, history: found.history,
+      progress: found.progress, generate: found.generate, media: found.media, taken: found.taken,
+      divider: null, chat: null, pages: null, badge: null, split: storedSplit(), page: storedPage(), stacked: null,
+      frame: 0, drag: null, watch: null, guard: null, news: null, pins: [], seen: 0, fresh: false,
+      scrolled: back || 0
+    };
+    if (typeof MutationObserver === "function") {
+      try { studio.guard = new MutationObserver(guardStudio); } catch (error) { studio.guard = null; }
+    }
 
     markStudio(found.row, "row");
     markStudio(found.settings, "settings-column");
@@ -1563,43 +1781,82 @@ __MINIPAINT_FRAME_WRAPPER__
     // The whole width of the tab, whatever the row it sits in makes of it.
     holdStyle(found.row, "width", "100%");
     holdStyle(found.row, "grid-template-columns", "minmax(0, 1fr)");
-    holdStyle(found.row, "grid-template-rows", "none");
+    holdStyle(found.row, "grid-template-rows", "auto");
     holdStyle(found.row, "align-items", "start");
     holdStyle(found.row, "gap", "0px");
+    holdStyle(found.row, "min-height", "0px");
+    holdStyle(found.row, "padding-top", "0px");
+    holdStyle(found.row, "padding-bottom", "0px");
     holdStyle(found.row, CONFIG.studioPromptHeightProperty, "auto");
-    // The left column is WanGP's own settings column, its prompt the one
-    // thing left in it, as tall as the row: a flex column of its blocks, at
-    // their own heights - a prompt column grows by its inline flex-grow, which
-    // would put the free room inside the block rather than in the box.
-    holdStyle(found.settings, "display", "flex");
-    holdStyle(found.settings, "flex-direction", "column");
-    holdStyle(found.settings, "grid-column", "1");
-    holdStyle(found.settings, "grid-row", "1 / -1");
-    holdStyle(found.settings, "align-self", "stretch");
-    holdStyle(found.settings, "min-width", "0px");
-    for (var p = 0; p < found.prompts.length; p += 1) {
-      markStudio(found.prompts[p], "prompt");
-      holdStyle(found.prompts[p], "flex-grow", "0");
+    // The two columns: each a column of what it keeps, at their own heights,
+    // held in the window by the one scroller (fitColumns).
+    [found.settings, found.actions].forEach(function (column) {
+      holdStyle(column, "display", "flex");
+      holdStyle(column, "flex-direction", "column");
+      holdStyle(column, "align-self", "start");
+      holdStyle(column, "min-width", "0px");
+      holdStyle(column, "position", "sticky");
+      holdStyle(column, "top", "0px");
+      holdStyle(column, "grid-row", "1");
+      holdStyle(column, "grid-column", "1");
+    });
+    // A column is held against the page only while nothing between it and
+    // the page clips or scrolls: such a box lets its content overflow while
+    // the studio lasts.
+    for (var up = found.row.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+      var look = null;
+      try { look = window.getComputedStyle(up); } catch (error) { look = null; }
+      if (look && /hidden|auto|scroll/.test(look.overflowX + " " + look.overflowY)) { holdStyle(up, "overflow", "visible"); }
     }
-    // The right column: Generate, the progress, the gallery, from the top.
-    holdStyle(found.actions, "display", "contents");
-    for (var i = 0; i < right.length; i += 1) {
-      markStudio(right[i], right[i] === found.generate ? "actions" : (right[i] === found.progress ? "progress" : "gallery"));
-      holdStyle(right[i], "grid-column", "3");
-      holdStyle(right[i], "grid-row", String(i + 1));
-      holdStyle(right[i], "min-width", "0px");
-      if (right[i] !== found.gallery) { holdStyle(right[i], "margin-bottom", "var(--layout-gap, 12px)"); }
+
+    var place = function (element, part) {
+      if (!element) { return; }
+      markStudio(element, part);
+      holdStyle(element, "order", String(STUDIO_ORDER[part]));
+      holdStyle(element, "flex-grow", "0");
+      holdStyle(element, "flex-shrink", "0");
+      holdStyle(element, "min-width", "0px");
+    };
+    found.prompts.forEach(function (part) { place(part, "prompt"); });
+    found.inputs.forEach(function (part) { place(part, "inputs"); });
+    found.sizes.forEach(function (part) { place(part, "sizes"); });
+    place(found.loras, "loras");
+    place(found.gallery, "gallery");
+    place(found.queue, "queue");
+    place(found.history, "history");
+    place(found.progress, "progress");
+    place(found.generate, "actions");
+    // The LoRAs' tab and the tabs it is in, shown whatever Gradio writes; the
+    // tab strip and the other tabs, out whatever Gradio writes.
+    for (var f = 0; f < found.lift.length; f += 1) {
+      pinStyle(found.lift[f], "display", "flex");
+      holdStyle(found.lift[f], "flex-direction", "column");
     }
+    found.taken.forEach(guardStudioElement);
     // WanGP floats its action bar over the bottom of the window until its
     // place comes into view, and dresses it as floating whenever it is above
-    // the place its script measures - which, the columns being contents
-    // here, is wherever the gallery ends. Its place is over the gallery.
+    // the place its script measures. Here its place is the right column's
+    // foot, held at the window's foot while the column runs past it (footer).
     if (found.generate) {
-      holdStyle(found.generate, "position", "static");
-      holdStyle(found.generate, "background", "transparent");
+      holdStyle(found.generate, "position", "sticky");
+      holdStyle(found.generate, "left", "auto");
+      holdStyle(found.generate, "right", "auto");
+      holdStyle(found.generate, "bottom", "0px");
+      holdStyle(found.generate, "z-index", "2");
+      holdStyle(found.generate, "padding-top", "8px");
+      holdStyle(found.generate, "padding-bottom", "8px");
+      holdStyle(found.generate, "background", "var(--body-background-fill, var(--background-fill-primary, #0b0f19))");
       holdStyle(found.generate, "border-color", "transparent");
       holdStyle(found.generate, "box-shadow", "none");
       holdStyle(found.generate, "backdrop-filter", "none");
+    }
+    if (found.progress) {
+      holdStyle(found.progress, "position", "static");
+      holdStyle(found.progress, "left", "auto");
+      holdStyle(found.progress, "right", "auto");
+      holdStyle(found.progress, "bottom", "auto");
+      holdStyle(found.progress, "z-index", "auto");
+      holdStyle(found.progress, "background", "var(--body-background-fill, var(--background-fill-primary, #0b0f19))");
     }
     if (found.media) {
       markStudio(found.media, "media");
@@ -1607,6 +1864,23 @@ __MINIPAINT_FRAME_WRAPPER__
     }
 
     studioStyleSheet();
+    // The conversation's room: the one the last studio had, if there was
+    // one, so that what the Forge Assistant drew in it is there again.
+    var chat = studioSlot;
+    if (!chat) {
+      chat = document.createElement("div");
+      chat.setAttribute("role", "region");
+      chat.setAttribute("aria-label", "Conversation");
+      studioSlot = chat;
+    }
+    chat.setAttribute(CONFIG.studioAttribute, "chat");
+    var room = { "order": String(STUDIO_ORDER.chat), "display": "flex", "flex-direction": "column", "flex": "0 0 auto",
+                 "min-width": "0px", "min-height": "0px", "position": "relative", "overflow": "hidden",
+                 "height": CONFIG.studioChatMinPx + "px" };
+    Object.keys(room).forEach(function (name) { chat.style.setProperty(name, room[name], "important"); });
+    found.settings.appendChild(chat);
+    studio.chat = chat;
+
     var divider = document.createElement("div");
     divider.setAttribute(CONFIG.studioAttribute, "divider");
     divider.setAttribute("role", "separator");
@@ -1616,9 +1890,9 @@ __MINIPAINT_FRAME_WRAPPER__
     divider.setAttribute("aria-valuemax", String(Math.round(CONFIG.studioSplitMax * 100)));
     divider.tabIndex = 0;
     divider.title = "Drag to share the width between the prompt and the gallery; double-click to reset";
-    var look = { "grid-column": "2", "grid-row": "1 / -1", "align-self": "stretch", "position": "relative",
-                 "width": "12px", "min-height": "48px", "cursor": "col-resize", "touch-action": "none", "user-select": "none" };
-    Object.keys(look).forEach(function (name) { divider.style.setProperty(name, look[name], "important"); });
+    var look2 = { "grid-column": "2", "grid-row": "1", "align-self": "start", "position": "sticky", "top": "0px",
+                  "width": "12px", "height": "48px", "cursor": "col-resize", "touch-action": "none", "user-select": "none" };
+    Object.keys(look2).forEach(function (name) { divider.style.setProperty(name, look2[name], "important"); });
     divider.addEventListener("pointerdown", startStudioDrag);
     divider.addEventListener("pointermove", moveStudioDrag);
     divider.addEventListener("pointerup", endStudioDrag);
@@ -1628,21 +1902,58 @@ __MINIPAINT_FRAME_WRAPPER__
     divider.addEventListener("dblclick", resetSplit);
     found.row.appendChild(divider);
     studio.divider = divider;
+
+    var pages = document.createElement("div");
+    pages.setAttribute(CONFIG.studioAttribute, "pages");
+    pages.setAttribute("role", "tablist");
+    pages.setAttribute("aria-label", "Studio pages");
+    var bar = { "display": "none", "position": "fixed", "top": "0px", "left": "0px", "right": "0px", "z-index": "30",
+                "flex-direction": "row", "align-items": "stretch" };
+    Object.keys(bar).forEach(function (name) { pages.style.setProperty(name, bar[name], "important"); });
+    CONFIG.studioPages.forEach(function (name, index) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "tab");
+      button.setAttribute("data-page", name);
+      button.appendChild(document.createTextNode(CONFIG.studioPageLabels[index] || name));
+      if (name === "watch") {
+        var dot = document.createElement("span");
+        dot.setAttribute(CONFIG.studioAttribute, "badge");
+        dot.setAttribute("aria-hidden", "true");
+        dot.hidden = true;
+        button.appendChild(dot);
+        studio.badge = dot;
+      }
+      button.addEventListener("click", function () { setStudioPage(name); });
+      pages.appendChild(button);
+    });
+    found.row.appendChild(pages);
+    studio.pages = pages;
+
     window.addEventListener("resize", scheduleStudio, false);
-    // Fitted again when what stands above the gallery changes height - the
-    // live controls in Generate's place, the progress drawing its bar - and
-    // when WanGP shows its wizard's box for the plain one. Only sizes the
-    // studio never writes are watched; what it writes it compares first.
+    // Fitted again when a kept block changes height - a picture set, the
+    // queue opened, the live controls in Generate's place, WanGP's wizard's
+    // box shown for the plain one. Only sizes the studio never writes are
+    // watched; what it writes it compares first.
     if (typeof ResizeObserver === "function") {
       try {
         studio.watch = new ResizeObserver(scheduleStudio);
-        right.concat(found.prompts).forEach(function (part) { if (part !== found.gallery) { studio.watch.observe(part); } });
+        found.prompts.concat(found.inputs, found.sizes, [found.loras, found.queue, found.history, found.progress, found.generate])
+          .forEach(function (part) { if (part) { studio.watch.observe(part); } });
       } catch (error) { studio.watch = null; }
     }
+    // A new output in the gallery while a phone shows another page.
+    studio.seen = pictureCount();
+    if (found.media && typeof MutationObserver === "function") {
+      try {
+        studio.news = new MutationObserver(noteNews);
+        studio.news.observe(found.media, { childList: true, subtree: true });
+      } catch (error) { studio.news = null; }
+    }
     fitStudio();
-    // The studio starts at its top - stacked, the prompt - wherever the
-    // page had been scrolled to; leaving puts that place back (scrollBack),
-    // once what the studio took out is shown again.
+    // The studio starts at its top wherever the page had been scrolled to;
+    // leaving puts that place back (scrollBack), once what the studio took
+    // out is shown again.
     if (window.pageYOffset) { try { window.scrollTo(0, 0); } catch (error) {} }
   }
 
@@ -1650,91 +1961,154 @@ __MINIPAINT_FRAME_WRAPPER__
     if (typeof offset === "number" && offset > 0) { try { window.scrollTo(0, offset); } catch (error) {} }
   }
 
-  // The columns for this width - two with the divider, or stacked - the
-  // gallery as tall as the window leaves it, and the prompt box as tall as
-  // its column. Written only where it changed.
+  function pictureCount() {
+    if (!studio || !studio.media) { return 0; }
+    try { return studio.media.querySelectorAll(".thumbnail-item").length; } catch (error) { return 0; }
+  }
+
+  function noteNews() {
+    if (!studio) { return; }
+    var count = pictureCount();
+    if (count > studio.seen && studio.stacked && studio.page !== "watch") { studio.fresh = true; }
+    studio.seen = count;
+    paintPages();
+  }
+
+  function paintPages() {
+    if (!studio || !studio.pages) { return; }
+    if (!studio.stacked || studio.page === "watch") { studio.fresh = false; }
+    var buttons = studio.pages.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i += 1) {
+      var chosen = String(buttons[i].getAttribute("data-page") === studio.page);
+      if (buttons[i].getAttribute("aria-selected") !== chosen) { buttons[i].setAttribute("aria-selected", chosen); }
+    }
+    if (studio.badge && studio.badge.hidden === studio.fresh) { studio.badge.hidden = !studio.fresh; }
+  }
+
+  function setStudioPage(name) {
+    if (!studio || CONFIG.studioPages.indexOf(name) === -1) { return; }
+    studio.page = name;
+    try { window.localStorage.setItem(CONFIG.studioPageKey, name); } catch (error) {}
+    fitStudio();
+    if (window.pageYOffset) { try { window.scrollTo(0, 0); } catch (error) {} }
+  }
+
+  function lastShown(list) {
+    var last = null;
+    for (var i = 0; i < list.length; i += 1) {
+      try { if (list[i].getClientRects().length) { last = list[i]; } } catch (error) {}
+    }
+    return last;
+  }
+
+  // The columns for this width - two with the divider, or a page at a time -
+  // and each part's size for it. Written only where it changed.
   function fitStudio() {
     if (!studio) { return; }
     studio.frame = 0;
     var width = rowWidth();
     var stacked = width < CONFIG.studioStackBelowPx;
+    var page = stacked ? studio.page : "";
+    var view = window.innerHeight || document.documentElement.clientHeight || 0;
     studio.stacked = stacked;
     studio.split = clampSplit(studio.split, width);
     var share = Math.round(studio.split * 1000) / 1000;
-    var count = studio.right.length;
+    var root = document.documentElement;
+    try {
+      if (stacked && root.getAttribute(CONFIG.studioPageAttribute) !== page) { root.setAttribute(CONFIG.studioPageAttribute, page); }
+      if (!stacked && root.hasAttribute(CONFIG.studioPageAttribute)) { root.removeAttribute(CONFIG.studioPageAttribute); }
+    } catch (error) {}
     restyle(studio.row, "grid-template-columns", stacked ? "minmax(0, 1fr)"
       : "minmax(0, " + share + "fr) 12px minmax(0, " + (Math.round((1 - share) * 1000) / 1000) + "fr)");
-    // Two columns: the right column's rows, the gallery's taking the rest,
-    // the prompt's column across them all. Stacked: the prompt, then the rest.
-    restyle(studio.row, "grid-template-rows", stacked ? "repeat(" + (count + 1) + ", auto)"
-      : (count > 1 ? "repeat(" + (count - 1) + ", auto) " : "") + "minmax(0, 1fr)");
-    restyle(studio.settings, "grid-column", "1");
-    restyle(studio.settings, "grid-row", stacked ? "1" : "1 / -1");
-    for (var i = 0; i < count; i += 1) {
-      restyle(studio.right[i], "grid-column", stacked ? "1" : "3");
-      restyle(studio.right[i], "grid-row", String(stacked ? i + 2 : i + 1));
-    }
+    restyle(studio.row, "grid-template-rows", stacked ? "auto auto" : "auto");
+    restyle(studio.settings, "grid-row", "1");
+    restyle(studio.actions, "grid-column", stacked ? "1" : "3");
+    restyle(studio.actions, "grid-row", stacked ? "2" : "1");
+    restyle(studio.settings, "display", page === "watch" ? "none" : "flex");
+    if (studio.loras) { pinStyle(studio.loras, "display", !stacked || page === "prompt" ? "flex" : "none"); }
+    if (studio.chat) { restyle(studio.chat, "display", !stacked || page === "chat" ? "flex" : "none"); }
+    if (studio.pages) { restyle(studio.pages, "display", stacked ? "flex" : "none"); }
     if (studio.divider) {
       restyle(studio.divider, "display", stacked ? "none" : "block");
       studio.divider.setAttribute("aria-valuenow", String(Math.round(share * 100)));
     }
-    var view = window.innerHeight || document.documentElement.clientHeight || 0;
+    paintPages();
+    // The prompt box: a share of the window inside its bounds; a page at a
+    // time, the larger share 1.15.1 gave it, that page being the prompt's.
+    var prompt = stacked ? Math.round(view * CONFIG.studioPromptStackedShare)
+      : Math.min(CONFIG.studioPromptMaxPx, Math.round(view * CONFIG.studioPromptShare));
+    restyle(studio.row, CONFIG.studioPromptHeightProperty, Math.max(CONFIG.studioPromptMinPx, prompt) + "px");
+    footer(stacked);
+    if (stacked) { fitPages(view); } else { fitColumns(view); }
+  }
+
+  // Generate at the window's foot: held there at its column's foot beside
+  // the gallery, fixed there over a page, the progress over it.
+  function footer(stacked) {
+    var bar = studio.generate, progress = studio.progress;
+    if (bar) {
+      restyle(bar, "position", stacked ? "fixed" : "sticky");
+      restyle(bar, "left", stacked ? "0px" : "auto");
+      restyle(bar, "right", stacked ? "0px" : "auto");
+      restyle(bar, "z-index", stacked ? "30" : "2");
+      restyle(bar, "padding-left", stacked ? "8px" : null);
+      restyle(bar, "padding-right", stacked ? "8px" : null);
+    }
+    if (progress) {
+      restyle(progress, "position", stacked ? "fixed" : "static");
+      restyle(progress, "left", stacked ? "0px" : "auto");
+      restyle(progress, "right", stacked ? "0px" : "auto");
+      restyle(progress, "z-index", stacked ? "30" : "auto");
+      if (!stacked) { restyle(progress, "bottom", "auto"); }
+    }
+  }
+
+  // Two columns: the conversation as tall as the window leaves under the
+  // prompt, the gallery as tall as the window leaves the right column, and
+  // the one scroller's three numbers (scrollPlan).
+  function fitColumns(view) {
+    var margin = CONFIG.studioGalleryMarginPx;
+    restyle(studio.row, "padding-top", "0px");
+    restyle(studio.row, "padding-bottom", "0px");
+    restyle(studio.settings, "position", "sticky");
+    restyle(studio.actions, "position", "sticky");
+    var hold = 0;
+    try { hold = Math.max(0, Math.round(studio.row.getBoundingClientRect().top + (window.pageYOffset || 0))); } catch (error) { hold = 0; }
+    // What the page keeps under the row - its own padding at the foot - is
+    // kept under the columns as well, so the page's last pixel is the right
+    // column's last and a scroll never moves the two together over it.
+    var room = Math.max(0, view - hold - trailing(studio.row));
+    if (studio.chat) {
+      var above = 0;
+      try {
+        var last = lastShown(studio.prompts);
+        var gap = parseFloat(window.getComputedStyle(studio.settings).rowGap) || 0;
+        above = last ? last.getBoundingClientRect().bottom - studio.settings.getBoundingClientRect().top + gap : 0;
+      } catch (error) { above = 0; }
+      restyle(studio.chat, "height", Math.max(CONFIG.studioChatMinPx, Math.round(room - above - margin)) + "px");
+    }
     if (studio.media) {
-      // As tall as the window leaves it once the page is at its top: what is
-      // above the gallery, what its own tab holds under it, and what the page
-      // keeps under the form all come off.
       var height = Math.round(view * 0.6);
-      if (!stacked) {
-        try {
-          var media = studio.media.getBoundingClientRect();
-          var under = studio.gallery.getBoundingClientRect().bottom - media.bottom;
-          height = Math.round(view - (media.top + (window.pageYOffset || 0)) - Math.max(0, under)
-            - trailing(studio.row) - CONFIG.studioGalleryMarginPx);
-        } catch (error) {
-          height = Math.round(view * 0.6);
-        }
-      }
+      try {
+        var media = studio.media.getBoundingClientRect().height;
+        var whole = studio.actions.getBoundingClientRect().height;
+        height = Math.round(room - (whole - media) - margin);
+      } catch (error) { height = Math.round(view * 0.6); }
       restyle(studio.media, "height", Math.max(CONFIG.studioGalleryMinPx, height) + "px");
     }
-    fitPrompt(stacked, view);
-  }
-
-  // The prompt box WanGP shows - the plain one, or the wizard's while its
-  // wizard is on - and the kept block of the column that holds it.
-  function shownPrompt() {
-    for (var i = CONFIG.studioPromptIds.length - 1; i >= 0; i -= 1) {
-      var host = null;
-      try { host = studio.settings.querySelector("#" + CONFIG.studioPromptIds[i]); } catch (error) { host = null; }
-      var box = host ? host.querySelector("textarea") : null;
-      if (box && box.getClientRects().length) { return box; }
+    var left = 0, right = 0;
+    try {
+      left = studio.settings.getBoundingClientRect().height;
+      right = studio.actions.getBoundingClientRect().height;
+    } catch (error) { left = 0; right = 0; }
+    var plan = scrollPlan(left, right, room, hold);
+    restyle(studio.settings, "top", plan.top + "px");
+    restyle(studio.actions, "top", hold + "px");
+    restyle(studio.row, "min-height", plan.minHeight + "px");
+    if (studio.divider) {
+      restyle(studio.divider, "top", hold + "px");
+      restyle(studio.divider, "height", Math.max(48, Math.round(room - margin)) + "px");
     }
-    return null;
-  }
-
-  // Two columns: the box grows by the room the column has left under its
-  // last block, so it ends where the gallery's column ends; stacked, a share
-  // of the window. Measured off the box's own height, so a second fit that
-  // finds no room left writes nothing.
-  function fitPrompt(stacked, view) {
-    var box = shownPrompt();
-    if (!box) { return; }
-    var height = Math.round(view * CONFIG.studioPromptStackedShare);
-    if (!stacked) {
-      try {
-        var last = null;
-        for (var i = 0; i < studio.prompts.length; i += 1) {
-          if (studio.prompts[i].getClientRects().length) { last = studio.prompts[i]; }
-        }
-        var column = window.getComputedStyle(studio.settings);
-        var end = studio.gallery.getBoundingClientRect().bottom
-          - (parseFloat(column.paddingBottom) || 0) - (parseFloat(column.borderBottomWidth) || 0);
-        var room = end - last.getBoundingClientRect().bottom - (parseFloat(window.getComputedStyle(last).marginBottom) || 0);
-        height = Math.floor((parseFloat(window.getComputedStyle(box).height) || 0) + room);
-      } catch (error) {
-        height = Math.round(view * CONFIG.studioPromptStackedShare);
-      }
-    }
-    restyle(studio.row, CONFIG.studioPromptHeightProperty, Math.max(CONFIG.studioPromptMinPx, height) + "px");
   }
 
   // What the page keeps under an element whose following siblings are all
@@ -1748,6 +2122,44 @@ __MINIPAINT_FRAME_WRAPPER__
       } catch (error) {}
     }
     return total;
+  }
+
+  // The one scroller, as the Forge Assistant's split view has it
+  // (model_chain_theme.js): `hold` is where both columns rest with the page
+  // at its top and `room` the window under it. The left column is held once
+  // its end meets the window's, the right one where it rests, and the row is
+  // given the least height that lets the right column's part under the
+  // window come into it once the left column is done - so a scroll moves one
+  // column, never both.
+  function scrollPlan(left, right, room, hold) {
+    var below = Math.max(0, right - room);
+    return { top: Math.round(Math.min(hold, hold + room - left)), minHeight: Math.round(left + below) };
+  }
+
+  // A page at a time: the bar along the window's top, the progress and
+  // Generate along its foot, and the conversation and the gallery as tall as
+  // the window leaves between them.
+  function fitPages(view) {
+    var margin = CONFIG.studioGalleryMarginPx;
+    restyle(studio.settings, "position", "static");
+    restyle(studio.actions, "position", "static");
+    restyle(studio.settings, "top", "auto");
+    restyle(studio.actions, "top", "auto");
+    restyle(studio.row, "min-height", "0px");
+    var top = 0, foot = 0, bar = 0;
+    try { top = studio.pages ? studio.pages.getBoundingClientRect().height : 0; } catch (error) { top = 0; }
+    try { bar = studio.generate ? studio.generate.getBoundingClientRect().height : 0; } catch (error) { bar = 0; }
+    if (studio.progress) { restyle(studio.progress, "bottom", Math.round(bar) + "px"); }
+    try { foot = bar + (studio.progress ? studio.progress.getBoundingClientRect().height : 0); } catch (error) { foot = bar; }
+    restyle(studio.row, "padding-top", Math.round(top) + "px");
+    restyle(studio.row, "padding-bottom", Math.round(foot + margin) + "px");
+    var room = Math.max(0, view - top - foot);
+    if (studio.chat) { restyle(studio.chat, "height", Math.max(CONFIG.studioGalleryMinPx, Math.round(room - 2 * margin)) + "px"); }
+    if (studio.media) {
+      var height = Math.round(room * 0.6);
+      try { height = Math.round(room - (studio.gallery.getBoundingClientRect().height - studio.media.getBoundingClientRect().height) - 2 * margin); } catch (error) {}
+      restyle(studio.media, "height", Math.max(CONFIG.studioGalleryMinPx, height) + "px");
+    }
   }
 
   function scheduleStudio() {
@@ -1805,19 +2217,86 @@ __MINIPAINT_FRAME_WRAPPER__
     setSplit(CONFIG.studioSplit, true);
   }
 
+  // The pictures the studio's frames and references hold now, in the order
+  // the page shows them, for the Forge Assistant's conversation to offer one
+  // of (bridge 1.20.0): WanGP's image galleries in the blocks before the
+  // prompt that WanGP shows - the first block's first two the first and last
+  // frames, every other one references. Read off the page; nothing is asked
+  // of WanGP, and an address is the page's own, on Forge's origin.
+  // Whether WanGP's page has put a node out of sight - an end frame the model
+  // does not take, Gradio's class or display on it or on a block round it up
+  // to its part - and not the studio, whose phone pages take whole parts out
+  // by a rule on the part: a phone's Chat page hides the frames and they are
+  // still what the conversation can be shown. A computed display is the
+  // element's own, never an ancestor's, so the part's own rule is not read.
+  function outOfPage(node, part) {
+    for (; node && node !== part; node = node.parentElement) {
+      var style = null;
+      try { style = window.getComputedStyle(node); } catch (error) { style = null; }
+      if (style && style.display === "none") { return true; }
+    }
+    if (!part) { return false; }
+    if (part.classList && (part.classList.contains("hidden") || part.classList.contains("hide"))) { return true; }
+    return !!(part.style && part.style.getPropertyValue("display") === "none");
+  }
+
+  function studioImages() {
+    var found = [];
+    if (!studio) { return found; }
+    var references = 0;
+    var frames = true;
+    for (var i = 0; i < studio.inputs.length; i += 1) {
+      var galleries = [];
+      try { galleries = studio.inputs[i].querySelectorAll("." + CONFIG.studioMediaClass); } catch (error) { galleries = []; }
+      if (!galleries.length) { continue; }
+      for (var g = 0; g < galleries.length; g += 1) {
+        var kind = frames && g === 0 ? "first" : (frames && g === 1 ? "last" : "reference");
+        var shown = !outOfPage(galleries[g], studio.inputs[i]);
+        if (!shown) { continue; }
+        var pictures = [];
+        try { pictures = galleries[g].querySelectorAll(".thumbnail-item img"); } catch (error) { pictures = []; }
+        var seen = [];
+        for (var p = 0; p < pictures.length; p += 1) {
+          var src = String(pictures[p].currentSrc || pictures[p].src || "");
+          if (!src || seen.indexOf(src) !== -1) { continue; }
+          seen.push(src);
+        }
+        for (var n = 0; n < seen.length; n += 1) {
+          var label = kind === "first" ? "First frame" : (kind === "last" ? "Last frame" : "Reference " + (references + 1));
+          if (kind !== "reference" && seen.length > 1) { label += " " + (n + 1); }
+          if (kind === "reference") { references += 1; }
+          found.push({ kind: kind, index: n, label: label, src: seen[n] });
+        }
+      }
+      frames = false;
+    }
+    return found;
+  }
+
+  // The conversation's room while the studio is shown, else null.
+  function studioChat() {
+    return studio && studio.chat && studio.chat.isConnected !== false ? studio.chat : null;
+  }
+
   // Everything the studio wrote, put back in the reverse of the order it was
-  // written, and its divider gone. The compact layout's own parts are
-  // showChrome's.
-  // Ends the studio, if there is one, and answers where the page had been
-  // scrolled to when it began (null without one), for scrollBack.
+  // written, and the bridge's own elements gone (the conversation's room is
+  // kept aside for the next studio). The compact layout's own parts are
+  // showChrome's. Ends the studio, if there is one, and answers where the
+  // page had been scrolled to when it began (null without one), for
+  // scrollBack.
   function clearStudio() {
     var current = studio;
     studio = null;
     if (current) {
       if (current.frame) { try { window.cancelAnimationFrame(current.frame); } catch (error) {} }
-      if (current.watch) { try { current.watch.disconnect(); } catch (error) {} }
+      [current.watch, current.guard, current.news].forEach(function (observer) {
+        if (observer) { try { observer.disconnect(); } catch (error) {} }
+      });
       window.removeEventListener("resize", scheduleStudio, false);
-      if (current.divider && current.divider.parentNode) { current.divider.parentNode.removeChild(current.divider); }
+      [current.divider, current.pages, current.chat].forEach(function (node) {
+        if (node && node.parentNode) { node.parentNode.removeChild(node); }
+      });
+      try { document.documentElement.removeAttribute(CONFIG.studioPageAttribute); } catch (error) {}
     }
     for (var i = studioHeld.length - 1; i >= 0; i -= 1) {
       var held = studioHeld[i];
@@ -1836,7 +2315,7 @@ __MINIPAINT_FRAME_WRAPPER__
     return current ? current.scrolled : null;
   }
 
-  window.__minipaintBridge = { deliver: deliver, theme: theme, layout: layout };
+  window.__minipaintBridge = { deliver: deliver, theme: theme, layout: layout, studioImages: studioImages, studioChat: studioChat };
 
   // The bridge's own dark palette until the parent says what it wears - the
   // same first paint a managed WanGP has always had.

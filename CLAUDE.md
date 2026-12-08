@@ -780,6 +780,19 @@ border-box sizing to lay out as Gradio's does (`STUDIO_GRADIO_CSS`; without the 
 it), and a blob address rather than
 `srcdoc` for any check that messages it, because an about:srcdoc document's
 `location.origin` is "null" and the bridge checks every message against its own origin.
+Since 2026-12-08 (bridge 1.20.0, `capabilities.studio_chat`) the studio is that extension's
+conversation beside WanGP's own controls: the prompt, a room for the conversation, WanGP's
+first and last frames and references, the sizes and the LoRAs on the left (the LoRAs lifted
+out of Advanced Mode's tabs - pinned shown, and re-asserted by a `MutationObserver`, because
+Gradio writes a tab panel's `display` inline whenever a tab is chosen, overwriting an inline
+`!important`), and the gallery, the queue and its history (WanGP's own accordions, so they
+fold) and a sticky Generate on the right; both columns sticky and the row sized by
+Txt2Img's one-scroller plan (`scrollPlan`), so the left column scrolls to its end first and
+then the right, never both - the page's bottom padding comes off the room, or both columns
+move together over its last pixels; and under 520 px three pages, Chat, Prompt and Watch.
+And that extension's assistant no longer hides Forge's tab bar in Super Focused: focus
+mode's Tab Bar in Focus decides it, at the user's word ("i want it to now just work like the
+current focus mode").
 
 A tenth and an eleventh are shared since 2026-11-24, and both are that extension's: **the
 pop-over, `window.mcSheet`**, which draws this extension's prompt editor and system prompt
@@ -790,6 +803,21 @@ brings no `system_prompt` runs under what is saved there, so this extension send
 ModelSwitchRefiner that keeps them, and hands its own over once. Renaming `mcSheet`, the options
 this extension passes it, or `keeps_instructions` breaks the editors or the hand-over here with
 nothing said; `docs/clipboard/CONTRACTS.md` has the shape, and a change is made on both sides.
+
+A twelfth is shared since 2026-12-08, and it is this extension's: **the studio's room**.
+The bridge keeps one element of its own in the studio's left column (`data-minipaint-studio=
+"chat"`), the same element from one studio to the next, and the tab announces it on the Forge
+document as **`minipaint:wangp-studio`** `{open, room}` once a change (`announceStudio`), and
+answers **`minipaintWanGP.studio()`** `{open, room, offered}` and **`studioImages()`**
+`[{kind, index, label, src}]` - the first frame, last frame and reference pictures WanGP's page
+shows, shown meaning shown by WanGP, never by the studio's phone pages (a phone's Chat page
+hides them and they are still what the model can be shown). ModelSwitchRefiner draws its
+conversation in a shadow root of the room (its `javascript/forge_assistant_studio.js`, docs/22
+§3.68), with a choice of at most one of those pictures to go with a message. Renaming the
+event, a function or a key of their answers leaves its studio without the conversation, or
+without the pictures, with nothing said; `docs/wangp/CONTRACTS.md` (*Bridge 1.20.0: the
+studio's conversation*) has it, `check_super_focus_makes_the_wangp_page_a_studio` and
+`layout_checks` hold it.
 
 The Clipboard's own presses - the tab's Add to Queue and the gallery popup's
 Generate - are gated since 2026-10-03 by `clipboard/targets.py`: WanGP running,
@@ -834,7 +862,8 @@ WanGP's own themes - bridge 1.9.0, the page's typeface bridge 1.10.1, the
 compact WanGP page under focus bridge 1.11.0, the card lease's hold bridge
 1.12.0, the assistant's prompt box on the WanGP tab bridge 1.14.0, the assistant's
 Super Focused studio bridge 1.15.0 (its second layout, the prompt alone beside Generate,
-the progress and the gallery, 1.15.1), and a send knowing its save of WanGP's form landed
+the progress and the gallery, 1.15.1; its third, with the room for that assistant's
+conversation, the frames, sizes, LoRAs and queues, 1.20.0), and a send knowing its save of WanGP's form landed
 bridge 1.16.0, which also checks a job at the press with WanGP's own `validate_task` (read
 against Wan2GP 3a8ced9's `wgp.py`, run only against a stand-in: if a press is refused that
 WanGP itself would take, WanGP's console's `check:` line and its `[minipaint check]` lines are
@@ -876,7 +905,13 @@ markup of WanGP's Media Generator form (`tests/wangp_studio_gradio_5_29.html`) a
 on a live 5.29 page with WanGP's own stylesheet and page script through a fake generation
 (1.15.1 at 1400, 680 and 400 px), never against the user's own WanGP: if super focus shows the whole form or the
 compact page, the journal's `layout:` line (it says what the page did not find) and the
-WanGP page's `<html data-minipaint-layout>` are the first things to look at. The compact page has been checked against
+WanGP page's `<html data-minipaint-layout>` are the first things to look at. Its 1.20.0
+layout - the room, the frames, the sizes, the LoRAs and the queues - has been checked against
+that capture regenerated with those parts (against Wan2GP 9905f0d and 58c475d), never a live
+WanGP: if super focus shows no conversation, the journal's `studio:` line (the room announced
+or put away) and `minipaintWanGP.studio()` are the first things to look at, then whether the
+hello said `studio_chat` (a bridge to reinstall); if a part is missing from the studio, the
+WanGP page's `data-minipaint-studio` marks say which it found. The compact page has been checked against
 Gradio 5.29's own markup of WanGP 13.14's structure (`tests/wangp_page_gradio_5_29.html`), never against the
 user's own WanGP: if the header is still there under focus, the WanGP page's
 console line `compact layout: no #wangp-gallery-tabs` and

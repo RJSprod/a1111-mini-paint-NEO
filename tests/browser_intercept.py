@@ -1368,13 +1368,16 @@ STUDIO_FRAME_JS = """([markup, script, css, width]) => new Promise((resolve) => 
         tag.textContent = script;
         frame.contentDocument.head.appendChild(tag);
         try { frame.contentWindow.localStorage.removeItem("minipaint-wangp:studio-split"); } catch (error) {}
+        try { frame.contentWindow.localStorage.removeItem("minipaint-wangp:studio-page"); } catch (error) {}
         resolve(!!frame.contentWindow.__minipaintBridge);
     });
     document.body.appendChild(frame);
 })"""
 STUDIO_APPLY_JS = """(payload) => document.getElementById("mp-wangp-studio-frame").contentWindow.__minipaintBridge.layout(payload)"""
 #: Where everything is, what shows, and every inline declaration on the page,
-#: so that "put back as it was" is checked declaration by declaration.
+#: so that "put back as it was" is checked declaration by declaration. The
+#: generator form's own blocks are read inside its row, so the hidden Edit
+#: form's copies never answer for them.
 STUDIO_MEASURE_JS = """() => {
     const frame = document.getElementById("mp-wangp-studio-frame");
     const doc = frame.contentDocument;
@@ -1382,6 +1385,7 @@ STUDIO_MEASURE_JS = """() => {
     const q = (s) => form.querySelector(s) || doc.querySelector(s);
     const shown = (el) => !!el && el.getClientRects().length > 0;
     const box = (el) => { if (!shown(el)) { return null; } const r = el.getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) }; };
+    const labelled = (re) => [...form.querySelectorAll("button, span")].find((b) => re.test(b.textContent) && shown(b)) || null;
     const declarations = {};
     [...doc.querySelectorAll("body *")].forEach((e, i) => {
         if (!e.hasAttribute("style")) { return; }
@@ -1389,20 +1393,32 @@ STUDIO_MEASURE_JS = """() => {
         for (let k = 0; k < e.style.length; k += 1) { const n = e.style[k]; o[n] = e.style.getPropertyValue(n) + "|" + e.style.getPropertyPriority(n); }
         declarations[i + ":" + e.tagName] = o;
     });
-    const divider = doc.querySelector("[data-minipaint-studio='divider']");
+    const part = (name) => doc.querySelector("[data-minipaint-studio='" + name + "']");
+    const divider = part("divider");
     const area = q("#wangp-prompt-advanced textarea");
+    const host = form.querySelector(".wgp-lora-browser-host");
+    const loraTabs = host ? host.closest(".tabs") : null;
+    const galleries = [...form.querySelectorAll(".adv-media-gallery")];
+    const pages = part("pages");
     return {
-        prompt: box(q("#wangp-prompt-advanced")), generate: box(q("#generate")), progress: box(q(".wangp-progress-container")),
-        box: box(area), boxScroll: area ? [area.scrollHeight, area.clientHeight] : null,
-        column: box(doc.querySelector("[data-minipaint-studio='settings-column']")),
-        scrollY: Math.round(frame.contentWindow.scrollY), pageHeight: doc.documentElement.scrollHeight,
-        tabs: box(q("#wangp-gallery-tabs")), gallery: box(q("#wangp-gallery-tabs #gallery")), divider: box(divider),
+        prompt: box(q("#wangp-prompt-advanced")), box: box(area), boxScroll: area ? [area.scrollHeight, area.clientHeight] : null,
+        chat: box(part("chat")), start: box(galleries[0]), end: box(galleries[1]), refs: box(galleries[2]),
+        resolution: box(q("#resolution")), frames: box(q("#frames")), steps: box(q("#steps")),
+        advanced: shown(q("#advanced")), guidance: shown(q("#guidance")), loraStrip: shown(loraTabs && loraTabs.querySelector(".tab-wrapper")),
+        multipliers: box(q("#wangp-generate-lora-multipliers")), host: box(host),
+        generate: box(q("#generate")), bar: box(q(".wangp-settings-actions")), progress: box(q(".wangp-progress-container")),
+        tabs: box(q("#wangp-gallery-tabs")), gallery: box(q("#wangp-gallery-tabs #gallery")),
+        queue: box(labelled(/Queue Management/)), history: box(labelled(/Queue History/)),
+        left: box(part("settings-column")), right: box(part("actions-column")), divider: box(divider),
         dividerNow: divider ? divider.getAttribute("aria-valuenow") : null,
+        pages: box(pages), pageButtons: pages ? [...pages.querySelectorAll("button")].map((b) => [b.getAttribute("data-page"), b.getAttribute("aria-selected"), shown(b)]) : [],
+        badge: shown(part("badge")), page: doc.documentElement.getAttribute("data-minipaint-studio-page"),
+        storedPage: frame.contentWindow.localStorage.getItem("minipaint-wangp:studio-page"),
         lset: shown(q("#lset")), image: shown(q("#minipaint_bridge_1") && q("#minipaint_bridge_1").parentElement),
-        frames: shown(q("#frames")), enhance: [...form.querySelectorAll("button")].some((b) => /Enhance/.test(b.textContent) && shown(b)),
-        mediaInfo: [...form.querySelectorAll("button, span")].some((b) => /Media Info/.test(b.textContent) && shown(b)),
-        queue: [...form.querySelectorAll("button, span")].some((b) => /Queue Management/.test(b.textContent) && shown(b)),
-        title: shown(doc.querySelector("h1")), family: shown(doc.querySelector("#family_list")),
+        enhance: [...form.querySelectorAll("button")].some((b) => /Enhance/.test(b.textContent) && shown(b)),
+        exporter: [...form.querySelectorAll("button")].some((b) => /Export Settings/.test(b.textContent) && shown(b)),
+        mediaInfo: !!labelled(/Media Info/), title: shown(doc.querySelector("h1")), family: shown(doc.querySelector("#family_list")),
+        scrollY: Math.round(frame.contentWindow.scrollY), pageHeight: doc.documentElement.scrollHeight,
         studioMarks: [...doc.querySelectorAll("[data-minipaint-studio]")].map((e) => e.getAttribute("data-minipaint-studio")),
         chromeMarks: [...doc.querySelectorAll("[data-minipaint-chrome]")].map((e) => e.getAttribute("data-minipaint-chrome")),
         attr: doc.documentElement.getAttribute("data-minipaint-layout"),
@@ -1443,8 +1459,75 @@ STUDIO_TYPE_JS = """(lines) => { const doc = document.getElementById("mp-wangp-s
 STUDIO_GROW_ACTIONS_JS = """(px) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
     const more = doc.createElement("div"); more.style.height = px + "px";
     doc.querySelector(".wangp-settings-actions").appendChild(more); }"""
+#: WanGP's queue opened on a long list: its block grows by this much.
+STUDIO_GROW_QUEUE_JS = """(px) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const more = doc.createElement("div"); more.style.height = px + "px"; more.className = "probe-queue-list";
+    doc.querySelector("[data-minipaint-studio='queue']").appendChild(more); }"""
 #: The frame's own scroll, set; answers where it is.
 STUDIO_SCROLL_JS = """(y) => { const w = document.getElementById("mp-wangp-studio-frame").contentWindow; w.scrollTo(0, y); return Math.round(w.scrollY); }"""
+#: Where the two columns and Generate are at each scroll the page can take,
+#: a step at a time: the one scroller, measured.
+STUDIO_WALK_JS = """async (step) => {
+    const frame = document.getElementById("mp-wangp-studio-frame");
+    const w = frame.contentWindow, doc = frame.contentDocument;
+    const top = (name) => Math.round(doc.querySelector("[data-minipaint-studio='" + name + "']").getBoundingClientRect().top);
+    const generate = () => doc.querySelector("#wangp-gallery-tabs").closest(".row").querySelector("#generate").getBoundingClientRect();
+    w.scrollTo(0, 0);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const steps = [];
+    const most = doc.documentElement.scrollHeight - w.innerHeight;
+    for (let y = 0; y <= most + step; y += step) {
+        w.scrollTo(0, y);
+        await new Promise((done) => requestAnimationFrame(done));
+        const g = generate();
+        steps.push({ y: Math.round(w.scrollY), left: top("settings-column"), right: top("actions-column"),
+                     generate: [Math.round(g.top), Math.round(g.bottom)] });
+    }
+    w.scrollTo(0, 0);
+    return { steps, most, view: w.innerHeight };
+}"""
+#: A page of the studio on a phone, pressed in its bar.
+STUDIO_PAGE_JS = """(name) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    doc.querySelector("[data-minipaint-studio='pages'] button[data-page='" + name + "']").click(); }"""
+#: A new output in WanGP's gallery: one more picture in its strip.
+STUDIO_NEW_OUTPUT_JS = """() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const button = doc.createElement("button"); button.className = "thumbnail-item";
+    doc.querySelector("#wangp-gallery-tabs #gallery").appendChild(button); }"""
+#: Pictures set in the frames and references, as Gradio draws a gallery's
+#: strip: a button with the picture in it, under each gallery's column.
+STUDIO_PICTURES_JS = """(counts) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const form = doc.querySelector("#wangp-gallery-tabs").closest(".row");
+    const galleries = [...form.querySelectorAll(".adv-media-gallery")];
+    counts.forEach((count, g) => { for (let n = 0; n < count; n += 1) {
+        const button = doc.createElement("button"); button.className = "thumbnail-item thumbnail-small";
+        const img = doc.createElement("img"); img.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#g" + g + "n" + n;
+        button.appendChild(img); galleries[g].appendChild(button); } }); }"""
+STUDIO_IMAGES_JS = """() => document.getElementById("mp-wangp-studio-frame").contentWindow.__minipaintBridge.studioImages()
+    .map((p) => [p.kind, p.label, p.index, p.src.slice(-5)])"""
+#: Gradio choosing a tab of Advanced Mode's: it writes each tab panel's
+#: display inline, as Svelte's style directive does - not important.
+STUDIO_GRADIO_TABS_JS = """() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const host = doc.querySelector("#wangp-gallery-tabs").closest(".row").querySelector(".wgp-lora-browser-host");
+    const panels = [...host.closest(".tabs").querySelectorAll(":scope > .tabitem")];
+    panels.forEach((panel) => panel.style.setProperty("display", panel.contains(host) ? "none" : "flex")); }"""
+#: The studio's room for the conversation: what the page's own object says
+#: it is, a mark left on it, and whether a mark left before is still there.
+STUDIO_ROOM_JS = """(mark) => { const w = document.getElementById("mp-wangp-studio-frame").contentWindow;
+    const room = w.__minipaintBridge.studioChat();
+    if (!room) { return null; }
+    const had = room.getAttribute("data-probe") || "";
+    if (mark) { room.setAttribute("data-probe", mark); }
+    return { had, connected: room.isConnected, inSettings: !!room.closest("[data-minipaint-studio='settings-column']") }; }"""
+#: The image prompt column of a model with no image inputs: its galleries
+#: gone, so the studio takes the column - and the bridge's controls in it -
+#: out with the rest of the settings.
+STUDIO_NO_IMAGE_INPUTS_JS = """() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const form = doc.querySelector("#wangp-gallery-tabs").closest(".row");
+    const settings = [...form.children].find((c) => c.classList.contains("column"));
+    let column = doc.querySelector("#minipaint_bridge_1");
+    while (column && column.parentElement !== settings) { column = column.parentElement; }
+    column.querySelectorAll(".adv-media-gallery").forEach((g) => g.parentElement.closest(".row").remove()); }"""
+
 #: The parent's half of the conversation: a hello to bind the channel (the
 #: Gradio round trip behind it never answers on a static page, and needs
 #: not), then LAYOUT_STATE, and every LAYOUT_RESULT the page posts back.
@@ -1478,25 +1561,33 @@ SHOW_EDIT_FORM_JS = """() => { const doc = document.getElementById("mp-wangp-stu
 
 
 def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
-    """Under super focus the WanGP page is its prompt beside its gallery (bridge 1.15.1).
+    """Under super focus the WanGP page is a studio (bridge 1.20.0).
 
     The bridge's own script runs on WanGP's Media Generator page as Gradio
     5.29 really draws it, form and all (tests/wangp_studio_gradio_5_29.html),
     under a theme that says !important about rows, about WanGP's floating
     action bar, about the gallery's height and about text boxes, and is told
-    a studio: the prompt alone in one column, its box as tall as the column
-    and scrolling inside itself whatever Gradio writes on it as it is typed
-    in; Generate, the progress and the gallery in the other, the gallery
-    taking what the window leaves and giving back what the action bar grows
-    by; a divider between them that moves the share and remembers it;
-    everything else of the form and around it out of the layout; two columns
-    at a folded-out phone's width zoomed in, stacked only at a phone's, where
-    the studio starts at its top and leaving gives the page its scroll back;
-    the page answers what it shows - and told whole, every inline declaration
-    on the page is what it was. Measured in a browser because what is asked
-    is where real boxes went.
+    a studio. In the left column: the prompt, its box a share of the window
+    whatever Gradio writes on it as it is typed in; the room for the Forge
+    Assistant's conversation under it, to the window's foot; the first and
+    last frames and the references; the size, the frames and the steps; the
+    LoRAs, shown with Advanced Mode off and kept whatever Gradio writes on
+    Advanced Mode's tab panels. In the right column: the gallery taking what
+    the window leaves, the queue and the Queue History folded, the progress
+    and Generate. A divider between them moves the share and the browser
+    keeps it; everything else is out of the layout. One scroller moves the
+    left column until its end is in the window and then the right one, never
+    both, Generate in the window all the way. At a folded-out phone's width
+    zoomed in it is two columns; at a phone's, a page at a time from a bar of
+    its own - Chat, Prompt, Watch - the browser keeping the choice, a dot on
+    Watch while a new output waits there, and the progress and Generate at
+    the window's foot on every page. The frames' pictures are read off the
+    page for the conversation, the room is the same one from one studio to
+    the next, the page answers what it shows, and told whole every inline
+    declaration on the page is what it was. Measured in a browser because
+    what is asked is where real boxes went.
 
-    Thirteen decisions are reverted to prove the checks can see them.
+    Every decision here is reverted once, and a check must then fail.
     """
     import sys as _sys
 
@@ -1515,6 +1606,7 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
     script = bridge_js.document_script("", config)
     # A folded-out phone at 120%, and a phone.
     fold, phone = 700, 480
+    margin = bridge_js.STUDIO_GALLERY_MARGIN_PX
 
     def studio(source, width=1200):
         ready = page.evaluate(STUDIO_FRAME_JS, [markup, source, STUDIO_HOSTILE_CSS, width])
@@ -1523,24 +1615,54 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         page.wait_for_timeout(100)
         return ready, before, told, page.evaluate(STUDIO_MEASURE_JS)
 
-    def studio_shape(m):
-        # Generate over the progress over the gallery's tabs, all three to
-        # the right of the prompt's box.
-        b_, g_, pr_, tabs = (m.get(k) or {} for k in ("box", "generate", "progress", "tabs"))
-        return (g_.get("b", 9e9) <= pr_.get("t", -1) and pr_.get("b", 9e9) <= tabs.get("t", -1) + 1
-                and min(g_.get("l", -1), pr_.get("l", -1), tabs.get("l", -1)) >= b_.get("r", 9e9))
+    def after(js, arg=None, wait=150):
+        page.evaluate(js, arg) if arg is not None else page.evaluate(js)
+        page.wait_for_timeout(wait)
+        return page.evaluate(STUDIO_MEASURE_JS)
+
+    def in_order(m, keys):
+        seq = [m.get(k) for k in keys]
+        return all(seq) and all(seq[i]["b"] <= seq[i + 1]["t"] + 1 for i in range(len(seq) - 1))
+
+    LEFT = ("prompt", "chat", "start", "end", "refs", "resolution", "frames", "steps", "host")
+    RIGHT = ("tabs", "queue", "history", "progress", "generate")
+
+    def two_columns(m):
+        # The left column's parts from its top, the right column's from its
+        # top, the divider between the two.
+        div = m.get("divider") or {}
+        lefts = [m.get(k) for k in LEFT]
+        rights = [m.get(k) for k in RIGHT]
+        return (in_order(m, LEFT) and in_order(m, RIGHT) and all(lefts) and all(rights)
+                and max(x["r"] for x in lefts) <= div.get("l", -1) and div.get("r", 9e9) <= min(x["l"] for x in rights))
 
     def fitted(m):
-        # The prompt's box ends where the gallery's tabs do, in the window.
-        b_, tabs = m.get("box") or {}, m.get("tabs") or {}
-        return abs(b_.get("b", 0) - tabs.get("b", 9e9)) <= 24 and tabs.get("b", 9e9) <= m.get("viewport", 0)
+        # At the page's top the room reaches the window's foot under the
+        # prompt, and the right column ends there too.
+        v, c_, right = m.get("viewport", 0), m.get("chat") or {}, m.get("right") or {}
+        return v - 3 * margin <= c_.get("b", 0) <= v and v - 3 * margin <= right.get("b", 0) <= v
 
-    def stacked(m):
-        # The prompt's column, then Generate, the progress and the gallery,
-        # and no divider.
-        c_, g_, pr_, tabs = (m.get(k) or {} for k in ("column", "generate", "progress", "tabs"))
-        return (c_.get("b", 9e9) <= g_.get("t", -1) + 1 and g_.get("b", 9e9) <= pr_.get("t", -1)
-                and pr_.get("b", 9e9) <= tabs.get("t", -1) + 1 and m.get("divider") is None)
+    def one_scroller(walk):
+        # Every pixel scrolled moves one column by that pixel and never the
+        # other - so a step's two movements add up to the step, and only the
+        # one step that hands over from the left column to the right has
+        # both; once the right column has moved the left one is done; and
+        # Generate is in the window at every step.
+        steps, view = walk.get("steps") or [], walk.get("view", 0)
+        problems, right_moved, handed = [], False, 0
+        for a, b in zip(steps, steps[1:]):
+            dy, dl, dr = b["y"] - a["y"], abs(b["left"] - a["left"]), abs(b["right"] - a["right"])
+            if dl > 1 and dr > 1:
+                handed += 1
+                if handed > 1:
+                    problems.append(("both", a["y"], b["y"], dl, dr))
+            if abs(dl + dr - dy) > 2:
+                problems.append(("not the step", a["y"], b["y"], dl, dr))
+            if right_moved and dl > 1:
+                problems.append(("left after right", a["y"], b["y"]))
+            right_moved = right_moved or dr > 1
+        problems += [("generate", s["y"], s["generate"]) for s in steps if s["generate"][0] < 0 or s["generate"][1] > view + 1]
+        return problems
 
     def width(px):
         page.evaluate("""(px) => { document.getElementById("mp-wangp-studio-frame").style.width = px + "px"; }""", px)
@@ -1565,48 +1687,134 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         top = page.evaluate(STUDIO_MEASURE_JS).get("scrollY")
         return at, top, whole()[1].get("scrollY")
 
+    def tall_queue(source):
+        # The queue opened on a long list: the right column runs past the
+        # window, and the walk measures both phases.
+        studio(source)
+        page.evaluate(STUDIO_GROW_QUEUE_JS, 1000)
+        page.wait_for_timeout(200)
+        return page.evaluate(STUDIO_WALK_JS, 37)
+
+    def phone_pages(source):
+        # A phone's chat page, then Prompt, then Watch: what each shows.
+        studio(source, phone)
+        shown = {"chat": page.evaluate(STUDIO_MEASURE_JS)}
+        for name in ("prompt", "watch"):
+            shown[name] = after(STUDIO_PAGE_JS, name, 100)
+        return shown
+
+    def chat_page(m):
+        g_, pr_, c_, bar = (m.get(k) or {} for k in ("bar", "progress", "chat", "pages"))
+        return (bool(c_) and not any(m.get(k) for k in ("prompt", "start", "host", "tabs", "queue", "history"))
+                and bar.get("t", 9) == 0 and c_.get("t", -1) >= bar.get("b", 9e9) - 1
+                and abs(g_.get("b", 0) - m.get("viewport", -9)) <= 1 and abs(pr_.get("b", 0) - g_.get("t", -9)) <= 1
+                and c_.get("b", 9e9) <= pr_.get("t", -1))
+
+    def prompt_page(m):
+        return (all(m.get(k) for k in ("prompt", "start", "end", "refs", "resolution", "frames", "steps", "host", "generate"))
+                and not any(m.get(k) for k in ("chat", "tabs", "queue", "history")))
+
+    def watch_page(m):
+        return (all(m.get(k) for k in ("tabs", "queue", "history", "progress", "generate"))
+                and not any(m.get(k) for k in ("left", "prompt", "chat", "host")))
+
     try:
         ready, before, told, s = studio(script)
         r.check("WanGP's Media Generator page as Gradio 5.29 draws it runs the bridge's own script", ready is True, str(ready))
-        r.check("whole, the form shows its settings beside its gallery and its details",
+        r.check("whole, the form shows its settings beside its gallery and its details, its LoRAs inside Advanced Mode, which is off",
                 before.get("lset") and before.get("image") and before.get("frames") and before.get("enhance")
-                and before.get("mediaInfo") and before.get("queue") and before.get("title") and before.get("attr") is None,
-                str({k: before.get(k) for k in ("lset", "image", "frames", "enhance", "mediaInfo", "queue", "title")}))
+                and before.get("mediaInfo") and before.get("queue") and before.get("title") and before.get("advanced")
+                and before.get("host") is None and before.get("attr") is None,
+                str({k: before.get(k) for k in ("lset", "image", "frames", "enhance", "mediaInfo", "queue", "title", "advanced", "host")}))
         r.check("told a studio, the page says so and says what it took out",
                 told.get("layout") == "studio" and told.get("studio") is True and told.get("missing") == ""
                 and told.get("hidden") == len(s.get("chromeMarks") or []) and s.get("attr") == "studio", str(told))
-        r.check("and everything but the prompt, Generate, the progress and the gallery is gone - the header's parts with it",
-                not any(s.get(k) for k in ("lset", "image", "frames", "enhance", "mediaInfo", "queue", "title", "family"))
-                and all(s.get(k) for k in ("prompt", "box", "generate", "progress", "tabs", "gallery")),
-                str({k: s.get(k) for k in ("lset", "image", "frames", "enhance", "mediaInfo", "queue", "title", "family", "prompt")}))
-        b_, p_, g_, pr_, gal, tabs, col, div = (s.get(k) or {} for k in ("box", "prompt", "generate", "progress", "gallery", "tabs",
-                                                                          "column", "divider"))
-        r.check("the prompt alone in the left column; Generate, then the progress, then the gallery in the right, from its top",
-                studio_shape(s) and abs(g_.get("t", 0) - col.get("t", 999)) < 24, str((col, b_, g_, pr_, tabs)))
-        r.check("the divider between the two columns",
-                b_.get("r", 9e9) <= div.get("l", -1) and div.get("r", 9e9) <= min(g_.get("l", -1), pr_.get("l", -1), tabs.get("l", -1)),
-                str((b_, div, g_)))
-        r.check("the prompt's box as tall as its column: it ends where the gallery does, in the window",
-                fitted(s) and b_.get("h", 0) > 500, str((b_, tabs, s.get("viewport"))))
+        r.check("what a person writes and sets is kept - the prompt, the frames, the references, the size, the frames and steps, the LoRAs - and the rest of the settings go",
+                all(s.get(k) for k in ("prompt", "box", "chat", "start", "end", "refs", "resolution", "frames", "steps", "multipliers", "host"))
+                and not any(s.get(k) for k in ("lset", "enhance", "exporter", "advanced", "guidance", "loraStrip")),
+                str({k: bool(s.get(k)) for k in ("prompt", "chat", "start", "end", "refs", "resolution", "frames", "steps", "host",
+                                                  "lset", "enhance", "exporter", "advanced", "guidance", "loraStrip")}))
+        r.check("and beside them the gallery, the queue and the Queue History folded, the progress and Generate, the header and the details gone",
+                all(s.get(k) for k in ("tabs", "gallery", "queue", "history", "progress", "generate"))
+                and not any(s.get(k) for k in ("mediaInfo", "title", "family"))
+                and (s.get("queue") or {}).get("h", 99) < 60 and (s.get("history") or {}).get("h", 99) < 60,
+                str({k: s.get(k) for k in ("queue", "history", "mediaInfo", "title", "family")}))
+        r.check("the left column from its top: the prompt, the room for the conversation, the frames, the references, the size rows, the LoRAs; "
+                "the right one: the gallery, the queue, its history, the progress, Generate; the divider between",
+                two_columns(s), str({k: s.get(k) for k in LEFT + RIGHT + ("divider",)})[:900])
+        r.check("the room reaches the window's foot under the prompt, and the right column ends there as well",
+                fitted(s) and (s.get("chat") or {}).get("h", 0) >= bridge_js.STUDIO_CHAT_MIN_PX,
+                str((s.get("chat"), s.get("right"), s.get("viewport"))))
+        r.check("the prompt's box its share of the window",
+                abs((s.get("box") or {}).get("h", 0) - round(s.get("viewport", 0) * bridge_js.STUDIO_PROMPT_SHARE)) <= 2, str(s.get("box")))
         r.check("the prompt's column at the starting share of the width",
-                abs((tabs.get("l", 0) - p_.get("l", 0)) / 1200 - bridge_js.STUDIO_SPLIT) < 0.08 and s.get("dividerNow") == "40",
-                f"{tabs.get('l')} {s.get('dividerNow')}")
-        r.check("the gallery as tall as the window leaves it under Generate and the progress, over a theme's own !important height",
-                gal.get("h", 0) > 480 and s.get("viewport", 0) - gal.get("b", 0) < 80, str(gal) + " " + str(s.get("viewport")))
+                abs(((s.get("tabs") or {}).get("l", 0) - (s.get("prompt") or {}).get("l", 0)) / 1200 - bridge_js.STUDIO_SPLIT) < 0.08
+                and s.get("dividerNow") == "40", f"{(s.get('tabs') or {}).get('l')} {s.get('dividerNow')}")
+        r.check("the gallery as tall as the window leaves its column, over a theme's own !important height",
+                (s.get("gallery") or {}).get("h", 0) > 480, str(s.get("gallery")))
         kinds = sorted(set(s.get("studioMarks") or []))
-        r.check("each part named for what it is, and the divider the bridge's own",
-                kinds == ["actions", "actions-column", "divider", "gallery", "media", "progress", "prompt", "row", "settings-column"]
+        r.check("each part named for what it is, and the room, the divider and the page bar the bridge's own",
+                kinds == ["actions", "actions-column", "badge", "chat", "divider", "gallery", "history", "inputs", "loras", "media",
+                          "pages", "progress", "prompt", "queue", "row", "settings-column", "sizes"]
                 and sorted(set(s.get("chromeMarks") or [])) == ["details", "footer", "model", "settings", "tabs", "title"],
                 str(kinds) + str(sorted(set(s.get("chromeMarks") or []))))
 
+        # The one scroller, with the right column running past the window.
+        walk = tall_queue(script)
+        problems = one_scroller(walk)
+        steps = walk.get("steps") or []
+        r.check("one scroller: the left column moves until its end is in the window, then the right one, never both, Generate in the window throughout",
+                not problems and len(steps) > 20 and steps[-1]["y"] == walk.get("most")
+                and steps[0]["right"] == steps[len(steps) // 3]["right"] and steps[-1]["left"] == steps[-2]["left"],
+                str(problems[:6]) + " " + str(steps[:2]) + str(steps[-2:]))
+        r.check("and the gallery gives the open queue the room it can, down to its least height",
+                (page.evaluate(STUDIO_MEASURE_JS).get("gallery") or {}).get("h", 0) == bridge_js.STUDIO_GALLERY_MIN_PX,
+                str(page.evaluate(STUDIO_MEASURE_JS).get("gallery")))
+
+        # The LoRAs, whatever Gradio writes on Advanced Mode's tabs.
+        studio(script)
+        chosen = after(STUDIO_GRADIO_TABS_JS)
+        r.check("Gradio choosing another of Advanced Mode's tabs takes nothing from the studio: the LoRAs stay, the other tabs stay out",
+                chosen.get("host") and chosen.get("multipliers") and not chosen.get("guidance") and not chosen.get("loraStrip"),
+                str({k: chosen.get(k) for k in ("host", "multipliers", "guidance", "loraStrip")}))
+
+        # The frames and references, read for the conversation.
+        studio(script)
+        page.evaluate(STUDIO_PICTURES_JS, [2, 1, 2])
+        pictures = page.evaluate(STUDIO_IMAGES_JS)
+        r.check("the pictures in the frames and references are read off the page for the conversation, in the page's order and words",
+                [p_[:3] for p_ in pictures] == [["first", "First frame 1", 0], ["first", "First frame 2", 1], ["last", "Last frame", 0],
+                                                ["reference", "Reference 1", 0], ["reference", "Reference 2", 1]]
+                and [p_[3] for p_ in pictures] == ["#g0n0", "#g0n1", "#g1n0", "#g2n0", "#g2n1"], str(pictures))
+        page.evaluate("""() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+                               const g = doc.querySelector("#wangp-gallery-tabs").closest(".row").querySelectorAll(".adv-media-gallery")[1];
+                               g.classList.add("hide"); }""")
+        page.wait_for_timeout(50)
+        hidden_end = page.evaluate(STUDIO_IMAGES_JS)
+        r.check("and a gallery WanGP is not showing - its end frame switched off, Gradio's class on it - offers nothing",
+                [p_[0] for p_ in hidden_end] == ["first", "first", "reference", "reference"], str(hidden_end))
+
+        # The room: the same element from one studio to the next.
+        room = page.evaluate(STUDIO_ROOM_JS, "one")
+        whole()
+        gone = page.evaluate(STUDIO_ROOM_JS, None)
+        page.evaluate(STUDIO_APPLY_JS, {"compact": True, "studio": True})
+        page.wait_for_timeout(100)
+        again = page.evaluate(STUDIO_ROOM_JS, None)
+        r.check("the room is in the left column while the studio shows, gone with it, and the same room in the next one",
+                (room or {}).get("connected") and (room or {}).get("inSettings") and gone is None and (again or {}).get("had") == "one",
+                str((room, gone, again)))
+
         # The divider: dragged, by the keys, and remembered.
+        _ready, _before, _told, s = studio(script)
+        div = s.get("divider") or {}
         page.mouse.move(div.get("l", 0) + 6, div.get("t", 0) + 120)
         page.mouse.down()
         page.mouse.move(780, div.get("t", 0) + 140, steps=6)
         page.mouse.up()
         dragged = page.evaluate(STUDIO_MEASURE_JS)
-        r.check("dragged, the divider gives the prompt's box more of the width and the browser keeps the share",
-                (dragged.get("box") or {}).get("w", 0) > b_.get("w", 9e9) + 150 and fitted(dragged)
+        r.check("dragged, the divider gives the left column more of the width and the browser keeps the share",
+                (dragged.get("box") or {}).get("w", 0) > (s.get("box") or {}).get("w", 9e9) + 150 and two_columns(dragged) and fitted(dragged)
                 and abs(float(dragged.get("split") or 0) - (780 - 6) / 1188) < 0.03, str(dragged.get("box")) + str(dragged.get("split")))
         page.evaluate("""() => { const d = document.getElementById("mp-wangp-studio-frame").contentDocument.querySelector("[data-minipaint-studio='divider']");
                                d.focus(); d.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); }""")
@@ -1614,51 +1822,71 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         r.check("and a key moves it a step", int(keyed.get("dividerNow") or 0) == int(dragged.get("dividerNow") or 0) - 2,
                 f"{dragged.get('dividerNow')} -> {keyed.get('dividerNow')}")
 
-        # A folded-out phone zoomed in keeps two columns; a phone stacks.
+        # A folded-out phone zoomed in keeps two columns; a phone is a page
+        # at a time.
         folded = width(fold)
         r.check(f"{fold} px wide - a folded-out phone at 120% - it is still two columns, the divider between them",
-                studio_shape(folded) and fitted(folded) and folded.get("divider") is not None,
-                str({k: folded.get(k) for k in ("box", "generate", "tabs", "divider")}))
+                two_columns(folded) and fitted(folded) and not folded.get("pages"),
+                str({k: folded.get(k) for k in ("box", "chat", "tabs", "divider", "pages")}))
         narrow = width(phone)
-        r.check(f"{phone} px wide - a phone - the columns stack: the prompt, then Generate, the progress and the gallery, and no divider",
-                stacked(narrow), str({k: narrow.get(k) for k in ("column", "generate", "progress", "tabs", "divider")}))
-        r.check("and the stacked prompt's box is its share of the window",
-                abs((narrow.get("box") or {}).get("h", 0) - round(narrow.get("viewport", 0) * bridge_js.STUDIO_PROMPT_STACKED_SHARE)) <= 2,
-                str(narrow.get("box")))
+        r.check(f"{phone} px wide - a phone - the studio is a page at a time: a bar of three along the top, the chat page first, no divider",
+                [b_[:2] for b_ in narrow.get("pageButtons") or []] == [["chat", "true"], ["prompt", "false"], ["watch", "false"]]
+                and narrow.get("page") == "chat" and narrow.get("divider") is None and chat_page(narrow),
+                str({k: narrow.get(k) for k in ("pages", "pageButtons", "chat", "progress", "generate", "prompt", "tabs")}))
         width(1200)
 
         told_whole, w = whole()
         changed = {k: (before.get("declarations", {}).get(k), w.get("declarations", {}).get(k))
                    for k in set(before.get("declarations") or {}) | set(w.get("declarations") or {})
                    if (before.get("declarations") or {}).get(k) != (w.get("declarations") or {}).get(k)}
-        r.check("told whole, every inline declaration on the page is what it was, and nothing is left marked",
-                not changed and w.get("studioMarks") == [] and w.get("chromeMarks") == []
-                and w.get("attr") is None and told_whole.get("layout") == "whole", str(told_whole) + str(changed)[:400])
-        r.check("and every part is back where it was",
-                {k: w.get(k) for k in ("prompt", "box", "generate", "progress", "tabs", "gallery", "lset", "image", "frames", "title")}
-                == {k: before.get(k) for k in ("prompt", "box", "generate", "progress", "tabs", "gallery", "lset", "image", "frames", "title")},
-                str({k: (before.get(k), w.get(k)) for k in ("prompt", "box", "gallery") if before.get(k) != w.get(k)}))
+        r.check("told whole, every inline declaration on the page is what it was, nothing is left marked, and the bridge's own elements are gone",
+                not changed and w.get("studioMarks") == [] and w.get("chromeMarks") == [] and w.get("page") is None
+                and w.get("attr") is None and told_whole.get("layout") == "whole" and not w.get("chat") and not w.get("pages"),
+                str(told_whole) + str(changed)[:400])
+        same = ("prompt", "box", "generate", "progress", "tabs", "gallery", "lset", "image", "frames", "title", "start", "host")
+        r.check("and every part is back where it was", {k: w.get(k) for k in same} == {k: before.get(k) for k in same},
+                str({k: (before.get(k), w.get(k)) for k in same if before.get(k) != w.get(k)}))
         r.check("and the dragged share outlives the studio, for the next one", abs(float(w.get("split") or 0) - float(keyed.get("split") or -1)) < 1e-6,
                 str(w.get("split")))
+
+        # A phone's pages, and the dot on Watch.
+        pages = phone_pages(script)
+        r.check("on a phone the chat page is the conversation alone, the progress and Generate at the window's foot",
+                chat_page(pages["chat"]), str({k: pages["chat"].get(k) for k in ("pages", "chat", "progress", "generate", "prompt")}))
+        r.check("the prompt page is the prompt and what it is set with - frames, references, sizes, LoRAs - its box the larger share",
+                prompt_page(pages["prompt"]) and abs((pages["prompt"].get("box") or {}).get("h", 0)
+                                                     - round(pages["prompt"].get("viewport", 0) * bridge_js.STUDIO_PROMPT_STACKED_SHARE)) <= 2,
+                str({k: pages["prompt"].get(k) for k in ("prompt", "box", "start", "host", "chat", "tabs")}))
+        r.check("the watch page is the gallery, the queue and its history, and the browser keeps the page chosen",
+                watch_page(pages["watch"]) and pages["watch"].get("storedPage") == "watch" and pages["watch"].get("page") == "watch",
+                str({k: pages["watch"].get(k) for k in ("tabs", "queue", "history", "left", "storedPage")}))
+        after(STUDIO_PAGE_JS, "chat", 100)
+        dotted = after(STUDIO_NEW_OUTPUT_JS, None, 150)
+        seen = after(STUDIO_PAGE_JS, "watch", 100)
+        r.check("a new output while another page shows puts a dot on Watch, and Watch takes it off",
+                dotted.get("badge") is True and seen.get("badge") is False, f"{dotted.get('badge')} -> {seen.get('badge')}")
+        # The frames read for the conversation from a phone's Chat page, which
+        # takes them out of sight: still the frames WanGP has.
+        page.evaluate(STUDIO_PICTURES_JS, [1, 1, 1])
+        after(STUDIO_PAGE_JS, "chat", 100)
+        on_chat = page.evaluate(STUDIO_IMAGES_JS)
+        r.check("on a phone's Chat page, which hides the frames and references, they are still what the conversation can be shown",
+                [p_[0] for p_ in on_chat] == ["first", "last", "reference"], str(on_chat))
 
         # Typed in past its height: Gradio writes the box's height inline to
         # fit the text, and a theme caps text boxes.
         _ready, _before, _told, fresh = studio(script)
-        page.evaluate(STUDIO_TYPE_JS, 200)
-        page.wait_for_timeout(150)
-        typed = page.evaluate(STUDIO_MEASURE_JS)
+        typed = after(STUDIO_TYPE_JS, 200)
         scroll = typed.get("boxScroll") or [0, 0]
         r.check("typed in past its height, the box keeps its size whatever Gradio writes on it, and scrolls inside itself",
                 abs((typed.get("box") or {}).get("h", 0) - (fresh.get("box") or {}).get("h", -99)) <= 1 and scroll[0] > scroll[1] + 1000
-                and typed.get("pageHeight", 9e9) <= typed.get("viewport", 0) + 1,
-                str((typed.get("box"), scroll, typed.get("pageHeight"))))
+                and abs((typed.get("left") or {}).get("h", 0) - (fresh.get("left") or {}).get("h", -99)) <= 1,
+                str((typed.get("box"), scroll, typed.get("left"))))
         # The live controls take Generate's place, taller than it.
-        page.evaluate(STUDIO_GROW_ACTIONS_JS, 60)
-        page.wait_for_timeout(150)
-        grown = page.evaluate(STUDIO_MEASURE_JS)
-        r.check("when WanGP's action bar grows, the gallery gives the room back and the two columns still end together in the window",
+        grown = after(STUDIO_GROW_ACTIONS_JS, 60)
+        r.check("when WanGP's action bar grows, the gallery gives the room back and the right column still ends in the window",
                 (grown.get("gallery") or {}).get("h", 9e9) <= (fresh.get("gallery") or {}).get("h", 0) - 50 and fitted(grown),
-                str((grown.get("gallery"), grown.get("box"), grown.get("tabs"))))
+                str((grown.get("gallery"), grown.get("right"))))
 
         at, top, back = scrolled(script)
         r.check("on a phone the studio starts at its top, and leaving it puts the page back where it was",
@@ -1674,11 +1902,12 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
                 and [entry[1].get("layout") for entry in talk.get("heard") or []] == ["studio", "compact", "whole"]
                 and (talk.get("heard") or [[None, {}]])[0][1].get("missing") == "" and (talk.get("heard") or [[None, {}]] * 3)[2][1].get("hidden") == 0,
                 str(talk.get("heard")))
-        # The studio takes out the column WanGP placed the bridge's controls
-        # in. With the Edit tab's form on screen as well (as while a queued
-        # task is edited), the controls a request writes are still the
-        # generator form's.
+        # A model with no image inputs: the studio takes out the column WanGP
+        # placed the bridge's controls in. With the Edit tab's form on screen
+        # as well (as while a queued task is edited), the controls a request
+        # writes are still the generator form's.
         page.evaluate(STUDIO_FRAME_JS, [markup, script, STUDIO_HOSTILE_CSS, 1200])
+        page.evaluate(STUDIO_NO_IMAGE_INPUTS_JS)
         page.evaluate(SHOW_EDIT_FORM_JS)
         talk = page.evaluate(STUDIO_TALK_JS, [[], {"compact": True, "studio": True}])
         written = dict(talk.get("written") or [])
@@ -1698,56 +1927,101 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
 
         # Every decision here has a mutation that must break its check.
         def mutant(name, old):
-            if old not in script:
-                r.check(f"mutation: {name}", False, "anchor gone from the script")
+            if script.count(old) != 1:
+                r.check(f"mutation: {name}", False, f"anchor found {script.count(old)} times in the script")
                 return False
             return True
 
         for name, old, new, broken in (
-            ("without the actions column as contents Generate and the progress are not over the gallery",
-             'holdStyle(found.actions, "display", "contents");', "",
-             lambda m: not studio_shape(m)),
             ("without the inline !important a theme's own keeps the row a row",
-             '    element.style.setProperty(name, value, "important");\n  }\n', '    element.style.setProperty(name, value);\n  }\n',
-             lambda m: not studio_shape(m)),
-            ("without the gallery fitted it keeps its 450 px",
-             'restyle(studio.media, "height", Math.max(CONFIG.studioGalleryMinPx, height) + "px");', "",
-             lambda m: (m.get("gallery") or {}).get("h", 0) < 470),
-            ("without the prompt fitted its box is not as tall as its column",
-             "    fitPrompt(stacked, view);\n", "",
+             '    element.style.setProperty(name, value, "important");\n  }\n\n  // A declaration the studio already holds',
+             '    element.style.setProperty(name, value);\n  }\n\n  // A declaration the studio already holds',
+             lambda m: not two_columns(m)),
+            ("without the gallery fitted it keeps the theme's 450 px",
+             'restyle(studio.media, "height", Math.max(CONFIG.studioGalleryMinPx, height) + "px");\n    }\n    var left',
+             '\n    }\n    var left',
+             lambda m: abs((m.get("gallery") or {}).get("h", 0) - 450) <= 2),
+            ("without the room fitted it stops short of the window's foot",
+             'restyle(studio.chat, "height", Math.max(CONFIG.studioChatMinPx, Math.round(room - above - margin)) + "px");', "",
              lambda m: not fitted(m)),
-            ("without the prompt's column across every row the right column does not start at its top",
-             'restyle(studio.settings, "grid-row", stacked ? "1" : "1 / -1");', 'restyle(studio.settings, "grid-row", "1");',
-             lambda m: not (studio_shape(m) and fitted(m))),
+            ("without the LoRAs' tab lifted they are hidden while Advanced Mode is off",
+             'pinStyle(found.lift[f], "display", "flex");', "",
+             lambda m: not m.get("host")),
         ):
             if mutant(name, old):
                 _ready, _before, _told, mutated = studio(script.replace(old, new))
-                r.check(f"mutation: {name}", broken(mutated), str({k: mutated.get(k) for k in ("box", "tabs", "gallery")})[:240])
-        name, old = "without the WanGP action bar held in its place it stays sticky under a theme that says so", 'holdStyle(found.generate, "position", "static");'
+                r.check(f"mutation: {name}", broken(mutated), str({k: mutated.get(k) for k in ("chat", "right", "gallery", "host")})[:240])
+        for name, old, new in (
+            ("without the left column held at its end both columns move, or the left one never does",
+             'restyle(studio.settings, "top", plan.top + "px");', ""),
+            ("without the row's least height the two columns move together",
+             'restyle(studio.row, "min-height", plan.minHeight + "px");', ""),
+            ("without the page's own foot taken off the room the two columns move together over it",
+             "var room = Math.max(0, view - hold - trailing(studio.row));", "var room = Math.max(0, view - hold);"),
+            ("without Generate held at the window's foot it leaves the window while the right column runs past it",
+             'restyle(bar, "position", stacked ? "fixed" : "sticky");', 'restyle(bar, "position", stacked ? "fixed" : "static");'),
+        ):
+            if mutant(name, old):
+                problems = one_scroller(tall_queue(script.replace(old, new)))
+                r.check(f"mutation: {name}", bool(problems), "the walk found nothing wrong")
+        name = "without what Gradio writes over pinned, choosing another tab takes the LoRAs away"
+        old = "for (var i = 0; i < studio.pins.length; i += 1) { restyle(studio.pins[i].element, studio.pins[i].name, studio.pins[i].value); }"
         if mutant(name, old):
             studio(script.replace(old, ""))
-            sticky = page.evaluate("""() => getComputedStyle(document.getElementById("mp-wangp-studio-frame").contentDocument
-                                       .querySelector(".wangp-settings-actions")).position""")
-            r.check(f"mutation: {name}", sticky == "sticky", sticky)
+            r.check(f"mutation: {name}", not after(STUDIO_GRADIO_TABS_JS).get("host"), "")
+        name = "without the hidden galleries passed over, a frame WanGP is not using is offered"
+        old = "        if (!shown) { continue; }\n"
+        if mutant(name, old):
+            studio(script.replace(old, ""))
+            page.evaluate(STUDIO_PICTURES_JS, [1, 1, 0])
+            page.evaluate("""() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+                                   const g = doc.querySelector("#wangp-gallery-tabs").closest(".row").querySelectorAll(".adv-media-gallery")[1];
+                                   g.classList.add("hide"); }""")
+            r.check(f"mutation: {name}", "last" in [p_[0] for p_ in page.evaluate(STUDIO_IMAGES_JS)], "")
+        name = "with the pictures read off what the browser draws, a phone's Chat page offers none"
+        old = "        var shown = !outOfPage(galleries[g], studio.inputs[i]);\n"
+        if mutant(name, old):
+            studio(script.replace(old, "        var shown = galleries[g].getClientRects().length > 0;\n"), phone)
+            page.evaluate(STUDIO_PICTURES_JS, [1, 1, 1])
+            after(STUDIO_PAGE_JS, "chat", 100)
+            r.check(f"mutation: {name}", page.evaluate(STUDIO_IMAGES_JS) == [], "")
+        name, old = "without the room kept aside, the next studio's room is a new one", "var chat = studioSlot;"
+        if mutant(name, old):
+            studio(script.replace(old, "var chat = null;"))
+            page.evaluate(STUDIO_ROOM_JS, "one")
+            whole()
+            page.evaluate(STUDIO_APPLY_JS, {"compact": True, "studio": True})
+            page.wait_for_timeout(100)
+            r.check(f"mutation: {name}", (page.evaluate(STUDIO_ROOM_JS, None) or {}).get("had") != "one", "")
+        name = "without the pages' own rules a phone's chat page shows the prompt and the gallery as well"
+        old = '(rules.length ? rules.join(",\\n") + " { display: none !important; }\\n" : "")'
+        if mutant(name, old):
+            r.check(f"mutation: {name}", not chat_page(phone_pages(script.replace(old, '""'))["chat"]), "")
+        name, old = "without the progress fixed over Generate, a phone's page does not keep it at the window's foot", 'restyle(progress, "position", stacked ? "fixed" : "static");'
+        if mutant(name, old):
+            r.check(f"mutation: {name}", not chat_page(phone_pages(script.replace(old, 'restyle(progress, "position", "static");'))["chat"]), "")
+        name, old = "without the dot, a new output on another page says nothing", "studio.fresh = true;"
+        if mutant(name, old):
+            phone_pages(script.replace(old, ""))
+            after(STUDIO_PAGE_JS, "chat", 100)
+            r.check(f"mutation: {name}", after(STUDIO_NEW_OUTPUT_JS, None, 150).get("badge") is False, "")
         name = "without the studio's own rule for the prompt's box, typing makes it what Gradio and the theme say"
         old = '" { height: var(" + CONFIG.studioPromptHeightProperty + ", auto) !important;"'
         if mutant(name, old):
-            studio(script.replace(old, '" {"'))
-            page.evaluate(STUDIO_TYPE_JS, 200)
-            page.wait_for_timeout(150)
-            r.check(f"mutation: {name}", not fitted(page.evaluate(STUDIO_MEASURE_JS)), "")
-        name, old = "without the parts above the gallery watched, the live controls push the gallery out of the window", "studio.watch.observe(part);"
+            _ready, _before, _told, fresh_m = studio(script.replace(old, '" {"'))
+            typed_m = after(STUDIO_TYPE_JS, 200)
+            r.check(f"mutation: {name}", abs((typed_m.get("box") or {}).get("h", 0) - (fresh_m.get("box") or {}).get("h", 0)) > 1, "")
+        name, old = "without the kept parts watched, the live controls push the right column out of the window", "studio.watch.observe(part);"
         if mutant(name, old):
             studio(script.replace(old, ""))
-            page.evaluate(STUDIO_GROW_ACTIONS_JS, 60)
-            page.wait_for_timeout(150)
-            r.check(f"mutation: {name}", not fitted(page.evaluate(STUDIO_MEASURE_JS)), "")
+            r.check(f"mutation: {name}", not fitted(after(STUDIO_GROW_ACTIONS_JS, 60)), "")
         # The width a page stacks below, back at 1.15.0's.
         _ready, _before, _told, _s = studio(bridge_js.document_script("", dict(config, studioStackBelowPx=720)), fold)
-        r.check(f"mutation: stacking below 720 px stacks a folded-out phone at {fold} px", stacked(_s), str(_s.get("divider")))
-        name, old = "without the studio starting at its top, a phone shows the middle of the prompt or less", "if (window.pageYOffset) { try { window.scrollTo(0, 0); } catch (error) {} }"
+        r.check(f"mutation: a page at a time below 720 px makes a folded-out phone at {fold} px one", bool(_s.get("pages")) and not _s.get("divider"),
+                str(_s.get("divider")))
+        name, old = "without the studio starting at its top, a phone shows the middle of a page or less", "if (window.pageYOffset) { try { window.scrollTo(0, 0); } catch (error) {} }\n  }\n\n  function scrollBack"
         if mutant(name, old):
-            at, top, back = scrolled(script.replace(old, ""))
+            at, top, back = scrolled(script.replace(old, "\n  }\n\n  function scrollBack"))
             r.check(f"mutation: {name}", top != 0, f"{at} -> {top} -> {back}")
         name, old = "without the scroll put back, leaving the studio leaves the page at its top", "scrollBack(whole);"
         if mutant(name, old):
@@ -1756,7 +2030,7 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         # Leaving: without the studio's declarations put back, whole is not
         # what it was.
         old = 'held.element.style.removeProperty(held.name);\n        if (held.value) { held.element.style.setProperty(held.name, held.value, held.priority); }'
-        anchored = old in script
+        anchored = script.count(old) == 1
         if anchored:
             _ready, before_m, _told, _s = studio(script.replace(old, ""))
             _told_w, whole_m = whole()
@@ -1765,10 +2039,11 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         # And the live set: without a taken-out part counted as displayed,
         # the Edit form's controls are written.
         old = "if (!node.hasAttribute(CONFIG.chromeAttribute) && window.getComputedStyle(node).display === \"none\") { return false; }"
-        anchored = old in script
+        anchored = script.count(old) == 1
         if anchored:
             page.evaluate(STUDIO_FRAME_JS, [markup, script.replace(old, 'if (window.getComputedStyle(node).display === "none") { return false; }'),
                                             STUDIO_HOSTILE_CSS, 1200])
+            page.evaluate(STUDIO_NO_IMAGE_INPUTS_JS)
             page.evaluate(SHOW_EDIT_FORM_JS)
             mutated_talk = page.evaluate(STUDIO_TALK_JS, [[], {"compact": True, "studio": True}])
         r.check("mutation: without a taken-out part counted as displayed, the Edit form's controls are the ones written",

@@ -1607,20 +1607,22 @@ def session_checks(r: Results) -> None:
     bridge.resolve()
     bridge.state_keys = (compatibility.SESSION_STATE,) + tuple(k for k in bridge.state_keys if k != compatibility.SESSION_STATE)
     handshake = bridge.compat.handshake(bridge_session="s", environ=environ)
-    r.check("the handshake offers the session capability, and the bridge is 1.19.0",
-            compatibility.BRIDGE_VERSION == "1.19.0"
+    r.check("the handshake offers the session capability, and the bridge is 1.20.0",
+            compatibility.BRIDGE_VERSION == "1.20.0"
             and handshake["capabilities"].get("session") is True)
     r.check("and, from 1.11.0, says the page may be made compact under focus (LAYOUT_STATE)",
             handshake["capabilities"].get("layout_compact") is True, str(handshake["capabilities"]))
     r.check("and, from 1.15.0, a studio under super focus, answered with LAYOUT_RESULT",
             handshake["capabilities"].get("layout_studio") is True, str(handshake["capabilities"]))
+    r.check("and, from 1.20.0, a room in the studio for the assistant's conversation and the frames read for it",
+            handshake["capabilities"].get("studio_chat") is True, str(handshake["capabilities"]))
     r.check("and, from 1.9.0 and 1.10.0, says THEME_STATE may carry the page's palette and its typeface",
             handshake["capabilities"].get("theme") is True and handshake["capabilities"].get("theme_palette") is True
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
-    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load and many queued at once among its capabilities",
-            info.get("version") == "1.19.0" and info.get("bridge_version") == "1.19.0"
-            and "queue_many" in (info.get("capabilities") or [])
+    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once and the studio's room among its capabilities",
+            info.get("version") == "1.20.0" and info.get("bridge_version") == "1.20.0"
+            and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
             and "prompt_edit" in (info.get("capabilities") or []) and "layout_studio" in (info.get("capabilities") or [])
             and "settings_load" in (info.get("capabilities") or [])
             and "theme_palette" in (info.get("capabilities") or []) and "theme_font" in (info.get("capabilities") or [])

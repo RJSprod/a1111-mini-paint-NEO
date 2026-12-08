@@ -1642,6 +1642,9 @@ const B = {
     : MODE === "promptLegacy" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true }
     : MODE === "studio" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true, prompt_edit: true,
                             layout_studio: true }
+    // A 1.20.0 bridge: the studio with a room for the assistant's conversation.
+    : MODE === "studioRoom" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true,
+                                prompt_edit: true, layout_studio: true, settings_load: true, prompt_loras: true, studio_chat: true }
     // A 1.16.0 bridge: everything but the settings load.
     : MODE === "settingsLegacy" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true,
                                     prompt_edit: true, layout_studio: true }
@@ -1676,6 +1679,9 @@ let inner = null;
 function newDocument() {
   inner = { listeners: {}, addEventListener: function (k, f) { (this.listeners[k] = this.listeners[k] || []).push(f); },
             postMessage: function (message) { toBridge(message); },
+            // The page script's own object (bridge 1.20.0): the studio's room
+            // and the frames read off the page, as the scenario sets them.
+            __minipaintBridge: { studioChat: function () { return B.room; }, studioImages: function () { return B.pictures; } },
             // The bridge's frame timer, as its head script leaves it.
             __minipaintFrames: { installed: "head", timedFrames: 0, nativeFrames: 0 } };
   frame.contentWindow = inner;
@@ -1776,8 +1782,11 @@ frame.setAttribute = function (k, v) {
 const listeners = {};
 function fire(kind, event) { for (const fn of listeners[kind] || []) { fn(event); } }
 const observers = [];
+// Every event the bundle dispatches on the page's document.
+const DISPATCHED = [];
 const doc = {
   readyState: "complete", visibilityState: "visible",
+  dispatchEvent: function (event) { DISPATCHED.push(event); return true; },
   addEventListener: function (k, f) { (listeners["doc:" + k] = listeners["doc:" + k] || []).push(f); },
   getElementById: function (id) { return id === docRoot.id ? docRoot : find(docRoot, "#" + id); },
   querySelector: function (sel) { return find(docRoot, sel); },
@@ -1819,6 +1828,7 @@ const win = {
              getPropertyValue: function (name) { return PAGE_VARS[name] || ""; } };
   },
   requestAnimationFrame: (f) => vSet(f, 16), innerHeight: 900,
+  CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
   // A stream of any kind the bundle opens, counted: the prompt scenario holds
   // that reading and writing WanGP's prompt opens none.
   EventSource: class { constructor(url) { OPENED.push(["eventsource", String(url)]); } close() {} },
@@ -1986,6 +1996,8 @@ const scenarios = {
   // focused panel, and the page answers what it settled on.
   studio: async function () {
     B.layoutAnswer = function (p) { return { layout: p.studio ? "studio" : (p.compact ? "compact" : "whole"), hidden: p.compact ? 23 : 0, missing: "" }; };
+    // A room on the page, which a bridge that never offered one is not asked for.
+    B.room = { nodeType: 1, isConnected: true, id: "room-0" };
     api.attach(null);
     await advance(1000);
     const atReady = B.layouts.slice();
@@ -2023,7 +2035,38 @@ const scenarios = {
     await advance(10);
     const stale = JSON.stringify(api.state().layout) === before;
     return { atReady, onFocus, onStudio, studioState, repeated, onLeave, afterClass, refusedState, withoutState, stale,
-             said: linesWith("layout:") };
+             said: linesWith("layout:"), rooms: DISPATCHED.filter(function (e) { return e.type === "minipaint:wangp-studio"; }).length };
+  },
+  // The studio's room (bridge 1.20.0): told to the page once when the WanGP
+  // page shows a studio with one, and once when it stops; the frames read
+  // through, kept to the shapes the contract names.
+  studioRoom: async function () {
+    B.layoutAnswer = function (p) { return { layout: p.studio ? "studio" : (p.compact ? "compact" : "whole"), hidden: p.compact ? 23 : 0, missing: "" }; };
+    B.room = { nodeType: 1, isConnected: true, id: "room-1" };
+    B.pictures = [{ kind: "first", index: 0, label: "First frame", src: "/gradio_api/file=a.png" }, { kind: "cover", index: 0, label: "x", src: "/b.png" },
+                  { kind: "reference", index: 2, label: "Reference 3", src: "/c.png" }, { kind: "last", index: 0, label: "Last frame", src: 5 }];
+    api.attach(null);
+    await advance(1000);
+    const rooms = function () { return DISPATCHED.filter(function (e) { return e.type === "minipaint:wangp-studio"; }); };
+    const seen = function (from) { return rooms().slice(from).map(function (e) { return [e.detail.open, e.detail.room ? e.detail.room.id : null]; }); };
+    const early = rooms().length;
+    const picturesEarly = api.studioImages();
+    focusMode(true); await advance(50);
+    const onFocus = rooms().length;
+    studioMode(true); await advance(50);
+    const opened = seen(early);
+    const now = api.studio();
+    const pictures = api.studioImages();
+    const state = api.state().layout;
+    let mark = rooms().length;
+    studioMode(true); await advance(50); selectTab(false); await advance(50); selectTab(true); await advance(50);
+    const repeated = rooms().length - mark;
+    mark = rooms().length;
+    studioMode(false); await advance(50);
+    const closed = seen(mark);
+    const after = api.studioImages();
+    return { early, picturesEarly, onFocus, opened, studio: { open: now.open, room: now.room ? now.room.id : null, offered: now.offered },
+             pictures, room: state.room, repeated, closed, after, closedState: api.state().layout.room, said: linesWith("studio:") };
   },
   // Super focus on a bridge older than 1.15.0: told compact, the journal
   // says once why, and the payload is the one it always read.
@@ -2899,7 +2942,7 @@ def layout_checks(r: Results) -> None:
             and config.get("types", {}).get("layoutResult") == protocol.LAYOUT_RESULT and config.get("studioAttribute") == "data-minipaint-studio",
             str({k: config.get(k) for k in ("studioPromptIds", "studioProgressClass", "studioActionsClass", "studioAttribute")}))
 
-    answers = _run_live(("layout", "layoutLegacy", "studio", "studioOld"))
+    answers = _run_live(("layout", "layoutLegacy", "studio", "studioOld", "studioRoom"))
     if answers is None:
         r.check("node is available for the layout checks (skipped)", True)
         return
@@ -2950,6 +2993,22 @@ def layout_checks(r: Results) -> None:
             and any(line.endswith("layout: studio without WanGP's Generate bar") for line in studio.get("said") or []),
             str(studio.get("withoutState")))
     r.check("an answer to a request that is not the last one changes nothing", studio.get("stale") is True)
+    r.check("a bridge that offers the studio without its room (1.15.0 to 1.19.0) is never said to have one",
+            studio.get("rooms") == 0, str(studio.get("rooms")))
+    room = answers.get("studioRoom") or {}
+    r.check("the studio room scenario ran", "error" not in room and not room.get("thrown") and "opened" in room, str(room)[:300])
+    r.check("a bridge with the room (1.20.0): nothing is said of it until the page shows a studio, and nothing is read",
+            room.get("early") == 0 and room.get("onFocus") == 0 and room.get("picturesEarly") == [], str(room)[:300])
+    r.check("then the page is told once that the room is open, with the room itself, and studio() says so",
+            room.get("opened") == [[True, "room-1"]] and room.get("studio") == {"open": True, "room": "room-1", "offered": True}
+            and room.get("room") is True, str((room.get("opened"), room.get("studio"), room.get("room"))))
+    r.check("the frames read through in the contract's shape: a known kind and an address, nothing else",
+            room.get("pictures") == [{"kind": "first", "index": 0, "label": "First frame", "src": "/gradio_api/file=a.png"},
+                                     {"kind": "reference", "index": 2, "label": "Reference 3", "src": "/c.png"}], str(room.get("pictures")))
+    r.check("the same studio again, or the tab away and back, tells the page nothing new", room.get("repeated") == 0, str(room.get("repeated")))
+    r.check("leaving the studio tells the page once that the room is put away, and the frames are no longer read",
+            room.get("closed") == [[False, None]] and room.get("after") == [] and room.get("closedState") is False
+            and len(room.get("said") or []) == 2, str((room.get("closed"), room.get("after"), room.get("said"))))
     old = answers.get("studioOld") or {}
     r.check("super focus on a bridge older than 1.15.0 tells it compact in the words it always read, and the journal says why once",
             old.get("layouts") == [{"compact": False}, {"compact": True}, {"compact": False}, {"compact": True}]
@@ -2992,6 +3051,32 @@ def layout_checks(r: Results) -> None:
                 path = pathlib.Path(scratch) / "minipaint_wangp.js"
                 path.write_text(source.replace(old, new), encoding="utf-8")
                 mode = "studioOld" if "older" in name else "studio"
+                mutated = (_run_live((mode,), source=path) or {}).get(mode) or {}
+        r.check(f"mutation: {name}", anchored and broken(mutated), "anchor gone" if not anchored else str(mutated)[:200])
+
+    # And the room's (bridge 1.20.0): asked for only of a bridge that offers
+    # it, told on the page's answer, told once a change, read in its shapes.
+    for name, mode, old, new, broken in (
+        ("a bridge without the room is asked for one anyway", "studio",
+         'if (!S.ready || !S.studioChat || S.layoutShown !== "studio") { return null; }',
+         'if (!S.ready || S.layoutShown !== "studio") { return null; }',
+         lambda m: m.get("rooms") != 0),
+        ("the page's answer is not what tells the room open", "studioRoom",
+         "        S.layoutMissing = answer.missing;\n        announceStudio();\n", "        S.layoutMissing = answer.missing;\n",
+         lambda m: m.get("opened") != [[True, "room-1"]]),
+        ("a room that did not change is told again", "studioRoom",
+         "if (room === S.studioSlot) { return; }", "",
+         lambda m: m.get("onFocus") != 0 or m.get("opened") != [[True, "room-1"]]),
+        ("the frames are not kept to the contract's shapes", "studioRoom",
+         'return item && kinds.indexOf(item.kind) !== -1 && typeof item.src === "string" && item.src.length > 0;', "return !!item;",
+         lambda m: len(m.get("pictures") or []) != 2),
+    ):
+        anchored = source.count(old) == 1
+        mutated = {}
+        if anchored:
+            with tempfile.TemporaryDirectory(prefix="minipaint-wangp-room-") as scratch:
+                path = pathlib.Path(scratch) / "minipaint_wangp.js"
+                path.write_text(source.replace(old, new), encoding="utf-8")
                 mutated = (_run_live((mode,), source=path) or {}).get(mode) or {}
         r.check(f"mutation: {name}", anchored and broken(mutated), "anchor gone" if not anchored else str(mutated)[:200])
 

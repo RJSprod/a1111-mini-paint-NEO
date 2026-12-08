@@ -884,7 +884,12 @@ WanGP section is blocked on - and, from 1.14.0, reads and writes the page's prom
 SD-Neo-ModelSwitchRefiner's assistant panel, whose prompt box on the WanGP tab edits the
 prompt WanGP shows, and from 1.15.0 lays the WanGP page out as a studio under that
 assistant's Super Focused mode (since 1.15.1 its prompt alone beside its Generate, progress
-and gallery, stacked only on a phone), and from 1.16.0 counts every save WanGP makes of its
+and gallery, stacked only on a phone; since 1.20.0 the prompt, a room for that assistant's
+conversation, WanGP's own first frame, last frame and reference pictures, its sizes and its
+LoRAs on the left, and the gallery, the queue and its history, the progress and Generate on
+the right, the left column scrolled to its end before the right, and on a phone three pages -
+Chat, Prompt and Watch; the conversation and its choice of which one picture the model is
+shown are the assistant's), and from 1.16.0 counts every save WanGP makes of its
 form, so a send knows its save landed, and checks a job as WanGP's own queue would before
 anything is stored (below), and from 1.17.0 loads a video's settings into the page for View
 Outputs' Send to WanGP, saves the form under the page's own model (every bridge before it

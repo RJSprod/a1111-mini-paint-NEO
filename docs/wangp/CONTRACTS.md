@@ -907,6 +907,97 @@ action bar grown, two columns at 700 px and stacked at 480, the scroll - with th
 mutations; watched on a live 5.29 page with WanGP's own stylesheet and page script through
 a generation, 1.15.0 once and 1.15.1 at 1400, 680 and 400 px.
 
+## Bridge 1.20.0: the studio's conversation
+
+2026-12-08, of Super Focused: "I want a new view" - WanGP's prompt, the conversation with
+the language model, the LoRAs, the gallery, the queue and its history and Generate, the
+left column scrolled to its end before the right, as Txt2Img's split view - and then "I
+would like the ability, from this view, to set the first frame, last frame, or reference
+image. Additionally, the prompt should only take one image ... i should have option to
+select which (if any) are used in the prompt to LLM"; "Make the queues collapsible as
+well." The conversation is SD-Neo-ModelSwitchRefiner's (`javascript/forge_assistant_studio.js`,
+its `docs/22-forge-assistant.md` §3.68); this bridge keeps a room for it and lays the rest
+out, and this tab says when there is one.
+
+**Offered** as `capabilities.studio_chat` in the hello (`compatibility.py`,
+`plugin_info.json`), beside `layout_studio`. A bridge without it (1.15.0 to 1.19.x) lays out
+1.15.1's studio, and the tab announces no room.
+
+**The page** (`bridge_js.py`), replacing 1.15.1's arrangement and keeping its rules - nothing
+of WanGP's moves, every declaration inline `!important`, recorded and put back in reverse,
+the parts marked `data-minipaint-studio`, `<html data-minipaint-layout="studio">`, the
+vocabulary of `LAYOUT_RESULT` unchanged. The row is a one-row grid of the settings column,
+the divider and the actions column, both columns `position: sticky`, `align-self: start`,
+flex columns whose kept blocks are ordered by `order`: on the left the prompt (its box
+`STUDIO_PROMPT_SHARE` of the window, no more than `STUDIO_PROMPT_MAX_PX`, no less than
+`STUDIO_PROMPT_MIN_PX`), **the room** (`chat`), the blocks before the prompt holding WanGP's
+image galleries (`inputs`, `.adv-media-gallery`: the image prompt column's two the first
+and last frames, any other the references), the sizes (`sizes`: from the block holding
+`.resolution-picker-row` to Advanced Mode's tabs or `.wangp-settings-tools`, Advanced Mode's
+switch left out) and the LoRAs (`loras`: the block holding Wan2GP_lora's
+`.wgp-lora-browser-host` or, without it, WanGP's `wangp-<tab>-lora-multipliers` box, lifted
+out of Advanced Mode's tabs - every level above it shown, its siblings and the tab strip
+taken out, and both re-asserted by a `MutationObserver`, because Gradio writes a tab panel's
+`display` inline whenever a tab is chosen); on the right the gallery, **the queue** (the block
+holding `#queue_html_container`), **the Queue History** (the block holding
+`.wgp-queue-history`) - both their own accordions, opened and folded as ever - the progress,
+and the action bar, `position: sticky` at the window's foot. The one scroller's plan
+(`scrollPlan(left, right, room, hold)`, Txt2Img's): `room` is the window less the row's top
+and the page's own bottom padding under it (`trailing`), the left column is held where its
+foot meets the view's (`top`) and the row given the least height both phases need
+(`min-height`), so a scroll moves the left column until its end, then the right, never both.
+The room and the gallery are given the height the window leaves them (`fitColumns`), fitted
+again on a resize and whenever a kept part changes size (one `ResizeObserver`).
+
+**The room** is the one element of the bridge's own in the left column: a `div`,
+`data-minipaint-studio="chat"`, `role="region"`, `aria-label="Conversation"`, a flex column,
+`overflow: hidden`, at least `STUDIO_CHAT_MIN_PX` tall. It is kept aside when the studio
+ends (`studioSlot`) and is the same element in the next studio, so what was drawn in it can
+be drawn again; it is out of the page while there is no studio. Nothing of WanGP's is in it.
+
+**A phone's pages.** Under `STUDIO_STACK_BELOW_PX` the studio is one page at a time - **Chat**
+(the room), **Prompt** (the prompt, the frames and references, the sizes, the LoRAs) and
+**Watch** (the gallery, the queue and its history) - from a bar of the bridge's own
+(`data-minipaint-studio="pages"`, fixed along the top), the page on `<html>` as
+`data-minipaint-studio-page` and kept in `localStorage["minipaint-wangp:studio-page"]`; the
+progress and the action bar are fixed at the window's foot on every page, and a dot on Watch
+(`data-minipaint-studio="badge"`) says the gallery gained a picture while another page showed
+(a `MutationObserver` on the gallery), taken off by Watch.
+
+**The page object** gains two functions: `window.__minipaintBridge.studioChat()`, the room
+while a studio shows it, else `null`; and `studioImages()`, `[{kind, index, label, src}]` -
+each picture in a gallery of the `inputs` part that WanGP's page shows, `kind` `first` or
+`last` for the first part's first and second galleries and `reference` for any other,
+`index` its place in its gallery, `label` the page's words ("First frame", "Last frame",
+"Reference 2"; a number after a frame's word when its gallery holds more than one), `src`
+the thumbnail's address, each once. Shown means shown by WanGP - Gradio's `hidden`/`hide`
+classes or a `display: none` on the gallery or a block round it up to its part
+(`outOfPage`) - never the studio's phone pages, whose rule is on the part: a phone's Chat
+page hides the frames and they are still what the conversation can be shown.
+
+**The tab** (`browser/minipaint_wangp.js`): `S.studioChat` from the hello's `studio_chat`
+(with `layout_studio`); after every `LAYOUT_RESULT`, every `layout()` and a detach,
+`announceStudio()` asks the page object for its room and, when it is not what was last said,
+dispatches **`minipaint:wangp-studio`** on the Forge document with `{open, room}` and writes
+a `studio:` line in the journal. Two functions join `window.minipaintWanGP`:
+**`studio()`** -> `{open, room, offered}`, and **`studioImages()`**, the page's list kept to
+the three kinds, a `src` that is a string (no longer than 4,096 characters) and a label of at
+most 60. `state().layout` gains `room`. Nothing here waits on an answer or holds anything
+open; the sibling reads the pictures off the page now and then while the studio shows.
+Renaming the event, a function or a key of the answers leaves that extension's studio
+without its conversation, or without Show the model, with nothing said.
+
+Measured on Gradio 5.29's own markup of WanGP's Media Generator form with its image
+galleries, sizes, Advanced Mode's tabs, LoRAs, Queue Management and Queue History
+(`tests/wangp_studio_gradio_5_29.html`, regenerated against Wan2GP 9905f0d and 58c475d) by
+`check_super_focus_makes_the_wangp_page_a_studio` (57: both columns' shape, the walk of the
+two phases a step at a time, a tall queue, Gradio choosing another of Advanced Mode's tabs,
+the pictures read and a hidden end frame passed over, the room kept from one studio to the
+next, a phone's three pages, the dot, the pictures on the Chat page, a page with no image
+inputs, with seventeen mutations); the tab's half by `layout_checks` in
+`tests/test_wangp_protocol.py` (the room announced once a change, only by a bridge that
+offers it, the pictures' shape, with four mutations). Not run against the user's WanGP.
+
 ## Bridge 1.16.0: a save is seen to land
 
 `FORM_FLUSHED` gains `commits`, on the press's answer and on every probe's: an

@@ -462,6 +462,12 @@ window.minipaintWanGP = (function () {
         layoutMissing: "",
         layoutSaid: "",
         studioRefusedSaid: false,
+        // Bridge 1.20.0: whether the studio has a room for the Forge
+        // Assistant's conversation (`studio_chat`), and the room the page
+        // last said it shows - an element of the WanGP page's own document -
+        // or null. See announceStudio().
+        studioChat: false,
+        studioSlot: null,
         // Whether the bridge in this page can take a queue request at all: the
         // handshake says, and a build that lacks a queue-critical component
         // says no while still taking an image send.
@@ -1585,6 +1591,7 @@ window.minipaintWanGP = (function () {
         S.session = declared && !!(payload.capabilities && payload.capabilities.session === true);
         S.layout = declared && !!(payload.capabilities && payload.capabilities.layout_compact === true);
         S.layoutStudio = S.layout && !!(payload.capabilities && payload.capabilities.layout_studio === true);
+        S.studioChat = S.layoutStudio && !!(payload.capabilities && payload.capabilities.studio_chat === true);
         S.promptEdit = declared && !!(payload.capabilities && payload.capabilities.prompt_edit === true);
         S.settingsLoad = declared && !!(payload.capabilities && payload.capabilities.settings_load === true);
         S.promptLoras = declared && !!(payload.capabilities && payload.capabilities.prompt_loras === true);
@@ -3658,9 +3665,11 @@ window.minipaintWanGP = (function () {
         S.bridgeSession = "";
         S.bridgeVersion = "";
         S.layoutStudio = false;
+        S.studioChat = false;
         S.layoutRequest = "";
         S.layoutShown = null;
         S.layoutMissing = "";
+        announceStudio();
         S.receivers = [];
         S.revision = "";
         S.query = null;
@@ -4188,7 +4197,9 @@ window.minipaintWanGP = (function () {
                 studio: S.layoutStudio,
                 asked: S.layoutSent,
                 shown: S.layoutShown,
-                missing: S.layoutMissing
+                missing: S.layoutMissing,
+                // Bridge 1.20.0: the studio's room for the conversation.
+                room: !!S.studioSlot
             },
             // Bridge 1.14.0: whether the page's prompt can be read and
             // written from here, and how many times the WanGP page said its
@@ -4728,6 +4739,7 @@ window.minipaintWanGP = (function () {
         S.layoutRequest = request;
         S.layoutShown = null;
         S.layoutMissing = "";
+        announceStudio();
         const summary = asked === "studio"
             ? "layout: studio under super focus - WanGP's prompt beside its Generate, progress and gallery"
             : asked === "compact"
@@ -4773,6 +4785,7 @@ window.minipaintWanGP = (function () {
         S.layoutRequest = "";
         S.layoutShown = answer.layout;
         S.layoutMissing = answer.missing;
+        announceStudio();
         const asked = S.layoutSent;
         const why = {
             form: "no generator form on the page", prompt: "no prompt box in the form",
@@ -4784,6 +4797,82 @@ window.minipaintWanGP = (function () {
         } else if (answer.layout === "studio" && answer.missing) {
             say("layout: studio without " + why);
         }
+    }
+
+    /** The bridge's own object on the WanGP page, or null. The page is on
+     * Forge's origin (the proxy), so it is reached directly; nothing on it is
+     * trusted beyond the shapes read here. */
+    function pageBridge() {
+        try {
+            const view = S.frame && S.frame.contentWindow;
+            const bridge = view ? view.__minipaintBridge : null;
+            return bridge && typeof bridge === "object" ? bridge : null;
+        } catch (e) { return null; }
+    }
+
+    /** The studio's room for the conversation while the WanGP page says it
+     * shows a studio with one (bridge 1.20.0), else null. */
+    function studioRoom() {
+        if (!S.ready || !S.studioChat || S.layoutShown !== "studio") { return null; }
+        const bridge = pageBridge();
+        try {
+            const room = bridge && typeof bridge.studioChat === "function" ? bridge.studioChat() : null;
+            return room && room.nodeType === 1 && room.isConnected ? room : null;
+        } catch (e) { return null; }
+    }
+
+    /**
+     * The studio's room for the Forge Assistant's conversation (bridge
+     * 1.20.0), told to this page as `minipaint:wangp-studio` on document -
+     * `{open: true, room}` when the WanGP page shows a studio with a room in
+     * it, `{open: false, room: null}` when it stops (the layout changed, the
+     * page went, a bridge without the room). The room is an element of the
+     * WanGP page's own document; the assistant draws its conversation into it
+     * and reads the frames with studioImages(). Fire and forget, once a
+     * change: nothing waits for a listener, and a page with none behaves as
+     * it always did. docs/wangp/CONTRACTS.md has it.
+     */
+    function announceStudio() {
+        const room = studioRoom();
+        if (room === S.studioSlot) { return; }
+        S.studioSlot = room;
+        try {
+            document.dispatchEvent(new CustomEvent("minipaint:wangp-studio", { detail: { open: !!room, room: room } }));
+        } catch (e) { /* no listener is owed anything */ }
+        say(room ? "studio: the WanGP page shows a room for the conversation" : "studio: the conversation's room is put away");
+    }
+
+    /** The studio as the assistant reads it: whether its room is open, and
+     * the room. */
+    function studio() {
+        if (S.studioSlot && !S.studioSlot.isConnected) { announceStudio(); }
+        return { open: !!S.studioSlot, room: S.studioSlot, offered: S.studioChat };
+    }
+
+    /**
+     * The pictures the studio's first and last frames and references hold
+     * now, in the order the WanGP page shows them: `{kind: "first" | "last" |
+     * "reference", index, label, src}`, `src` an address on Forge's origin.
+     * Read off the page by the bridge (bridge 1.20.0); empty without a
+     * studio. Nothing is fetched here.
+     */
+    function studioImages() {
+        if (!S.studioSlot) { return []; }
+        const bridge = pageBridge();
+        let found = [];
+        try { found = bridge && typeof bridge.studioImages === "function" ? bridge.studioImages() : []; } catch (e) { found = []; }
+        if (!Array.isArray(found)) { return []; }
+        const kinds = ["first", "last", "reference"];
+        return found.slice(0, 64).filter(function (item) {
+            return item && kinds.indexOf(item.kind) !== -1 && typeof item.src === "string" && item.src.length > 0;
+        }).map(function (item) {
+            return {
+                kind: item.kind,
+                index: Number.isInteger(item.index) && item.index >= 0 ? item.index : 0,
+                label: text(item.label, 60) || item.kind,
+                src: item.src.slice(0, 4096)
+            };
+        });
     }
 
     /** The WanGP top-level tab, through the Canvas's one tab switcher. There
@@ -5136,6 +5225,10 @@ window.minipaintWanGP = (function () {
         // box on this tab (bridge 1.14.0); the same contract.
         prompt: prompt,
         setPrompt: setPrompt,
+        // The studio's room for the same panel's conversation and the frames
+        // it may show the model (bridge 1.20.0); the same contract.
+        studio: studio,
+        studioImages: studioImages,
         loadSettings: loadSettings,
         loadPromptAndLoras: loadPromptAndLoras,
         trackQueue: trackQueue,

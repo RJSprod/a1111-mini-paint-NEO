@@ -994,7 +994,7 @@ galleries, sizes, Advanced Mode's tabs, LoRAs, Queue Management and Queue Histor
 two phases a step at a time, a tall queue, Gradio choosing another of Advanced Mode's tabs,
 the pictures read and a hidden end frame passed over, the room kept from one studio to the
 next, a phone's three pages, the dot, the pictures on the Chat page, a page with no image
-inputs, with seventeen mutations); the tab's half by `layout_checks` in
+inputs, with twenty-two mutations); the tab's half by `layout_checks` in
 `tests/test_wangp_protocol.py` (the room announced once a change, only by a bridge that
 offers it, the pictures' shape, with four mutations). Not run against the user's WanGP.
 

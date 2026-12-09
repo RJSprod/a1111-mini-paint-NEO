@@ -841,6 +841,8 @@ all five functions:
 - `submit()`, one server-executed `api` job at the macro's frozen settings. WanGP's own check
   is asked before it is stored (*Check before you store*), through `outbox.submit`'s
   `settings`, the one way a caller's own base goes in, and only for the server executor.
+  Those settings are taken as given: the sibling writes into them, by WanGP's keys, what a
+  call changed at the user's asking, and draws a macro's settings from them.
 - `status()`, in closed `phase` words;
 - `output_files()`, from the outputs ledger (`outputs.paths_for_job`): only files inside
   WanGP's outputs folder, no link;

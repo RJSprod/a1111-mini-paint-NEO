@@ -1308,7 +1308,13 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
   - The sibling's page has WanGP save its form first (`minipaintWanGP.saveForSend`).
   - Refused in a sentence, with the readiness answer's own code, otherwise.
 - **`submit(macro, prompt, images=None, size=None, loras=None)`** makes one job.
-  - `macro` is `{snapshot, target, model}` as the snapshot answered them.
+  - `macro` is `{snapshot, target, model}` as the snapshot answered them, but for the
+    snapshot's `settings`, which are taken as given: since 2026-12-09 the sibling writes
+    into them, by WanGP's own keys, the settings a call changed at the user's asking
+    ("use 40 steps"; its `mc_plus_jobs.changed_snapshot`), and shows a macro's settings
+    from them (its `mc_plus_macros.wangp_sheet`). WanGP's own check judges the changed
+    settings as it judges any; a check here that the snapshot is the one `snapshot()`
+    answered would refuse every run the user asked to change.
   - The size goes in as `resolution`, and the LoRAs as `activated_loras` and
     `loras_multipliers`, on a copy of the frozen base (`settings_for`); the base is never
     changed.

@@ -1493,6 +1493,29 @@ STUDIO_PAGE_JS = """(name) => { const doc = document.getElementById("mp-wangp-st
 STUDIO_NEW_OUTPUT_JS = """() => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
     const button = doc.createElement("button"); button.className = "thumbnail-item";
     doc.querySelector("#wangp-gallery-tabs #gallery").appendChild(button); }"""
+#: Videos in WanGP's gallery, as Gradio 5 draws them (bridge 1.21.0): a
+#: button in its strip for each, with the video in it, the one chosen marked
+#: ``selected``, and - with ``preview`` - the one it plays over the strip.
+#: Built through the DOM, never parsed: a button inside a button would be
+#: closed early by the HTML parser.
+STUDIO_VIDEOS_JS = """(spec) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
+    const gallery = doc.querySelector("#wangp-gallery-tabs #gallery");
+    gallery.querySelectorAll("[data-probe-video]").forEach((node) => node.remove());
+    const video = (name) => { const v = doc.createElement("video"); v.preload = "none";
+        v.setAttribute("src", "/wan2gp/gradio_api/file=" + encodeURIComponent("/o/" + name)); return v; };
+    if (spec.preview) { const span = doc.createElement("span"); span.className = "preview"; span.setAttribute("data-probe-video", "1");
+        const media = doc.createElement("button"); media.className = "media-button"; media.appendChild(video(spec.preview));
+        span.appendChild(media); gallery.appendChild(span); }
+    (spec.strip || []).forEach((name, n) => { const button = doc.createElement("button");
+        button.className = "thumbnail-item thumbnail-small" + (n === spec.selected ? " selected" : "");
+        button.setAttribute("data-probe-video", "1");
+        if (name.endsWith(".png")) { const img = doc.createElement("img"); img.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"; button.appendChild(img); }
+        else { button.appendChild(video(name)); }
+        gallery.appendChild(button); }); }"""
+#: What the page's own object says the gallery shows: the file the address
+#: names, and the length.
+STUDIO_VIDEO_JS = """() => { const found = document.getElementById("mp-wangp-studio-frame").contentWindow.__minipaintBridge.studioVideo();
+    return found ? [decodeURIComponent(found.src.slice(found.src.indexOf("file=") + 5)), found.seconds] : null; }"""
 #: Pictures set in the frames and references, as Gradio draws a gallery's
 #: strip: a button with the picture in it, under each gallery's column.
 STUDIO_PICTURES_JS = """(counts) => { const doc = document.getElementById("mp-wangp-studio-frame").contentDocument;
@@ -1794,6 +1817,25 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
         r.check("and a gallery WanGP is not showing - its end frame switched off, Gradio's class on it - offers nothing",
                 [p_[0] for p_ in hidden_end] == ["first", "first", "reference", "reference"], str(hidden_end))
 
+        # The gallery's video (bridge 1.21.0), for the conversation to cut a
+        # clip of: the one it plays, else the one chosen, else the newest.
+        page.evaluate(STUDIO_VIDEOS_JS, {"strip": ["a.mp4", "b.webm", "c.mp4"]})
+        newest = page.evaluate(STUDIO_VIDEO_JS)
+        page.evaluate(STUDIO_VIDEOS_JS, {"strip": ["a.mp4", "b.webm", "c.mp4"], "selected": 1})
+        chosen_video = page.evaluate(STUDIO_VIDEO_JS)
+        page.evaluate(STUDIO_VIDEOS_JS, {"strip": ["a.mp4", "b.webm", "c.mp4"], "selected": 1, "preview": "p.mp4"})
+        playing = page.evaluate(STUDIO_VIDEO_JS)
+        page.evaluate(STUDIO_VIDEOS_JS, {"strip": ["a.mp4", "still.png"]})
+        under_picture = page.evaluate(STUDIO_VIDEO_JS)
+        page.evaluate(STUDIO_VIDEOS_JS, {"strip": ["still.png"]})
+        pictures_only = page.evaluate(STUDIO_VIDEO_JS)
+        r.check("the gallery's video is the one it plays, else the one chosen in its strip, else the newest, by its address",
+                newest == ["/o/c.mp4", 0] and chosen_video == ["/o/b.webm", 0] and playing == ["/o/p.mp4", 0],
+                str((newest, chosen_video, playing)))
+        r.check("a picture newer than the last video leaves that video the newest, and a gallery of pictures shows none",
+                under_picture == ["/o/a.mp4", 0] and pictures_only is None, str((under_picture, pictures_only)))
+        page.evaluate(STUDIO_VIDEOS_JS, {})
+
         # The room: the same element from one studio to the next.
         room = page.evaluate(STUDIO_ROOM_JS, "one")
         whole()
@@ -1985,6 +2027,19 @@ def check_super_focus_makes_the_wangp_page_a_studio(r: Results, page) -> None:
             page.evaluate(STUDIO_PICTURES_JS, [1, 1, 1])
             after(STUDIO_PAGE_JS, "chat", 100)
             r.check(f"mutation: {name}", page.evaluate(STUDIO_IMAGES_JS) == [], "")
+        for name, old, new, spec, broken in (
+            ("without the one it plays first, the gallery's video is the one chosen in its strip",
+             'var picks = [".preview video", ".thumbnail-item.selected video"];', 'var picks = [".thumbnail-item.selected video"];',
+             {"strip": ["a.mp4", "b.webm"], "selected": 0, "preview": "p.mp4"}, lambda v: v != ["/o/p.mp4", 0]),
+            ("without the newest last, the gallery's video is its oldest",
+             "for (var j = all.length - 1; j >= 0; j -= 1) {", "for (var j = 0; j < all.length; j += 1) {",
+             {"strip": ["a.mp4", "b.webm", "c.mp4"]}, lambda v: v != ["/o/c.mp4", 0]),
+        ):
+            if mutant(name, old):
+                studio(script.replace(old, new))
+                page.evaluate(STUDIO_VIDEOS_JS, spec)
+                r.check(f"mutation: {name}", broken(page.evaluate(STUDIO_VIDEO_JS)), "")
+                page.evaluate(STUDIO_VIDEOS_JS, {})
         name, old = "without the room kept aside, the next studio's room is a new one", "var chat = studioSlot;"
         if mutant(name, old):
             studio(script.replace(old, "var chat = null;"))

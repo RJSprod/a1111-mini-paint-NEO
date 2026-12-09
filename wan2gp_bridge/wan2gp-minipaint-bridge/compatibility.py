@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
-BRIDGE_VERSION = "1.20.0"
+BRIDGE_VERSION = "1.21.0"
 
 #: The early filter, and only the early filter. Section 14.2: a version string
 #: alone never proves compatibility - functional resolution does - but a build
@@ -2552,6 +2552,11 @@ class Compatibility:
                 # conversation into that room and offer the frames to it.
                 # Presentation: offered whatever the form made of this build.
                 "studio_chat": True,
+                # Bridge 1.21.0: studioVideo() on the page's own object - the
+                # video WanGP's gallery shows, by its address, for the Forge
+                # Assistant's conversation to cut a clip of. Presentation as
+                # well: it reads the gallery the page draws, nothing of WanGP.
+                "studio_video": True,
                 # Bridge 1.14.0: PROMPT_REQUEST. The page's prompt read and
                 # written from outside it, for the Forge Assistant's prompt box
                 # on the WanGP tab. It needs the prompt box itself - the

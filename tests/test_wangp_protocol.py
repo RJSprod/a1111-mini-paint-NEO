@@ -1645,6 +1645,10 @@ const B = {
     // A 1.20.0 bridge: the studio with a room for the assistant's conversation.
     : MODE === "studioRoom" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true,
                                 prompt_edit: true, layout_studio: true, settings_load: true, prompt_loras: true, studio_chat: true }
+    // A 1.21.0 bridge: the studio says which video its gallery shows.
+    : MODE === "studioVideo" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true,
+                                 prompt_edit: true, layout_studio: true, settings_load: true, prompt_loras: true, studio_chat: true,
+                                 studio_video: true }
     // A 1.16.0 bridge: everything but the settings load.
     : MODE === "settingsLegacy" ? { queue: true, start: true, track: true, ping: true, form_watch: true, session: true, layout_compact: true,
                                     prompt_edit: true, layout_studio: true }
@@ -1681,7 +1685,9 @@ function newDocument() {
             postMessage: function (message) { toBridge(message); },
             // The page script's own object (bridge 1.20.0): the studio's room
             // and the frames read off the page, as the scenario sets them.
-            __minipaintBridge: { studioChat: function () { return B.room; }, studioImages: function () { return B.pictures; } },
+            __minipaintBridge: { studioChat: function () { return B.room; }, studioImages: function () { return B.pictures; },
+                                 // And the gallery's video (bridge 1.21.0).
+                                 studioVideo: function () { return B.video; } },
             // The bridge's frame timer, as its head script leaves it.
             __minipaintFrames: { installed: "head", timedFrames: 0, nativeFrames: 0 } };
   frame.contentWindow = inner;
@@ -2057,6 +2063,9 @@ const scenarios = {
     const opened = seen(early);
     const now = api.studio();
     const pictures = api.studioImages();
+    B.video = { src: "/gradio_api/file=a.mp4", seconds: 4 };
+    const videoNow = api.studioVideo();
+    B.video = null;
     const state = api.state().layout;
     let mark = rooms().length;
     studioMode(true); await advance(50); selectTab(false); await advance(50); selectTab(true); await advance(50);
@@ -2066,7 +2075,33 @@ const scenarios = {
     const closed = seen(mark);
     const after = api.studioImages();
     return { early, picturesEarly, onFocus, opened, studio: { open: now.open, room: now.room ? now.room.id : null, offered: now.offered },
-             pictures, room: state.room, repeated, closed, after, closedState: api.state().layout.room, said: linesWith("studio:") };
+             pictures, room: state.room, repeated, closed, after, closedState: api.state().layout.room, said: linesWith("studio:"),
+             // A 1.20.0 bridge does not say which video its gallery shows,
+             // whatever its page object answers.
+             video: videoNow };
+  },
+  // The gallery's video (bridge 1.21.0): read through only while the studio
+  // is open, in the contract's shape - its address, its file's name and its
+  // length - and nothing for an answer that is not one.
+  studioVideo: async function () {
+    B.layoutAnswer = function (p) { return { layout: p.studio ? "studio" : (p.compact ? "compact" : "whole"), hidden: p.compact ? 23 : 0, missing: "" }; };
+    B.room = { nodeType: 1, isConnected: true, id: "room-2" };
+    B.video = { src: "/wan2gp/gradio_api/file=C%3A%5Cout%5C2026-12-09%20clip.mp4", seconds: 12.5, extra: "never passed on" };
+    api.attach(null);
+    await advance(1000);
+    const early = api.studioVideo();
+    focusMode(true); studioMode(true); await advance(50);
+    const open = api.studioVideo();
+    B.video = { src: "/wan2gp/gradio_api/file=/o/profile=1/late.webm", seconds: "nonsense" };
+    const named = api.studioVideo();
+    B.video = { src: 5 };
+    const notAddress = api.studioVideo();
+    B.video = null;
+    const none = api.studioVideo();
+    B.video = { src: "/x.mp4", seconds: 3 };
+    studioMode(false); await advance(50);
+    const closed = api.studioVideo();
+    return { early, open, named, notAddress, none, closed };
   },
   // Super focus on a bridge older than 1.15.0: told compact, the journal
   // says once why, and the payload is the one it always read.
@@ -2942,7 +2977,7 @@ def layout_checks(r: Results) -> None:
             and config.get("types", {}).get("layoutResult") == protocol.LAYOUT_RESULT and config.get("studioAttribute") == "data-minipaint-studio",
             str({k: config.get(k) for k in ("studioPromptIds", "studioProgressClass", "studioActionsClass", "studioAttribute")}))
 
-    answers = _run_live(("layout", "layoutLegacy", "studio", "studioOld", "studioRoom"))
+    answers = _run_live(("layout", "layoutLegacy", "studio", "studioOld", "studioRoom", "studioVideo"))
     if answers is None:
         r.check("node is available for the layout checks (skipped)", True)
         return
@@ -3009,6 +3044,22 @@ def layout_checks(r: Results) -> None:
     r.check("leaving the studio tells the page once that the room is put away, and the frames are no longer read",
             room.get("closed") == [[False, None]] and room.get("after") == [] and room.get("closedState") is False
             and len(room.get("said") or []) == 2, str((room.get("closed"), room.get("after"), room.get("said"))))
+    r.check("a bridge with the room and not the gallery's video (1.20.0) is never asked which video it shows",
+            room.get("video") is None, str(room.get("video")))
+    video = answers.get("studioVideo") or {}
+    r.check("the gallery's video scenario ran", "error" not in video and not video.get("thrown") and "open" in video,
+            str(video)[:300])
+    r.check("a bridge that says which video its gallery shows (1.21.0): nothing before the studio is open",
+            video.get("early") is None, str(video.get("early")))
+    r.check("then its address, its file's name and its length, and nothing else",
+            video.get("open") == {"src": "/wan2gp/gradio_api/file=C%3A%5Cout%5C2026-12-09%20clip.mp4",
+                                  "name": "2026-12-09 clip.mp4", "seconds": 12.5}, str(video.get("open")))
+    r.check("a path that holds file= itself is named from Gradio's mark, and a length that is not one is 0",
+            video.get("named") == {"src": "/wan2gp/gradio_api/file=/o/profile=1/late.webm", "name": "late.webm", "seconds": 0},
+            str(video.get("named")))
+    r.check("an answer that is not an address, or no answer, is no video",
+            video.get("notAddress") is None and video.get("none") is None, str((video.get("notAddress"), video.get("none"))))
+    r.check("and once the studio is put away, no video is read", video.get("closed") is None, str(video.get("closed")))
     old = answers.get("studioOld") or {}
     r.check("super focus on a bridge older than 1.15.0 tells it compact in the words it always read, and the journal says why once",
             old.get("layouts") == [{"compact": False}, {"compact": True}, {"compact": False}, {"compact": True}]
@@ -3070,6 +3121,17 @@ def layout_checks(r: Results) -> None:
         ("the frames are not kept to the contract's shapes", "studioRoom",
          'return item && kinds.indexOf(item.kind) !== -1 && typeof item.src === "string" && item.src.length > 0;', "return !!item;",
          lambda m: len(m.get("pictures") or []) != 2),
+        # And the gallery's video (bridge 1.21.0).
+        ("a bridge that does not say which video its gallery shows is asked anyway", "studioRoom",
+         "if (!S.studioSlot || !S.studioVideo) { return null; }", "if (!S.studioSlot) { return null; }",
+         lambda m: m.get("video") is not None),
+        ("the gallery's video is read before the studio is open", "studioVideo",
+         "if (!S.studioSlot || !S.studioVideo) { return null; }", "if (!S.studioVideo) { return null; }",
+         lambda m: m.get("early") is not None or m.get("closed") is not None),
+        ("an answer that is not an address is passed on", "studioVideo",
+         'if (!found || typeof found !== "object" || typeof found.src !== "string" || !found.src) { return null; }',
+         "if (!found) { return null; }",
+         lambda m: "error" in m or m.get("notAddress") is not None),
     ):
         anchored = source.count(old) == 1
         mutated = {}

@@ -12,7 +12,7 @@ because it was learned the hard way.
 ```
 pip install -r tests/requirements.txt
 python -m playwright install chromium
-python tests/run.py                    # 36 suites; every one must run
+python tests/run.py                    # 37 suites; every one must run
 python tests/run.py --affected         # while working: only the suites a change reaches
 ```
 
@@ -817,7 +817,18 @@ conversation in a shadow root of the room (its `javascript/forge_assistant_studi
 event, a function or a key of their answers leaves its studio without the conversation, or
 without the pictures, with nothing said; `docs/wangp/CONTRACTS.md` (*Bridge 1.20.0: the
 studio's conversation*) has it, `check_super_focus_makes_the_wangp_page_a_studio` and
-`layout_checks` hold it.
+`layout_checks` hold it. Since 2026-12-09 (bridge 1.21.0, `capabilities.studio_video`) the
+studio's conversation can be shown a clip of **the video WanGP's gallery shows**:
+**`minipaintWanGP.studioVideo()`** `{src, name, seconds}` - the one it plays, else the one
+chosen in its strip, else the newest, by its address - and
+**`minipaint_neo.wangp.studio.video_file(src)`**, which ModelSwitchRefiner reads by name as it
+reads `presence.report()`: the file in WanGP's outputs folder that address plays, or `None`. An
+address names a file at most and never chooses one - a path outside WanGP's outputs is never
+answered, whatever the address says - and the module logs nothing. Renaming either, the
+module, or a key of the answer leaves that extension's studio without its Video…, or its
+trimmer without WanGP's file, with nothing said; `docs/wangp/CONTRACTS.md` (*Bridge 1.21.0:
+the gallery's video*) has it, `tests/test_wangp_studio.py`, the `studioVideo` scenario and
+`check_super_focus_makes_the_wangp_page_a_studio` hold it.
 
 The Clipboard's own presses - the tab's Add to Queue and the gallery popup's
 Generate - are gated since 2026-10-03 by `clipboard/targets.py`: WanGP running,
@@ -911,7 +922,13 @@ that capture regenerated with those parts (against Wan2GP 9905f0d and 58c475d), 
 WanGP: if super focus shows no conversation, the journal's `studio:` line (the room announced
 or put away) and `minipaintWanGP.studio()` are the first things to look at, then whether the
 hello said `studio_chat` (a bridge to reinstall); if a part is missing from the studio, the
-WanGP page's `data-minipaint-studio` marks say which it found. The compact page has been checked against
+WanGP page's `data-minipaint-studio` marks say which it found. Its 1.21.0 gallery video has
+been checked against that capture's gallery with videos drawn in it, and `video_file` against
+folders made for the test, never a live WanGP: if the studio offers no Video… while WanGP's
+gallery plays one, the hello's `studio_video` (a bridge to reinstall) and
+`minipaintWanGP.studioVideo()` are the first things to look at; if the trimmer says the video
+is not one of WanGP's outputs, where `clipboard.outputs.folder()` says WanGP's outputs are is
+the next. The compact page has been checked against
 Gradio 5.29's own markup of WanGP 13.14's structure (`tests/wangp_page_gradio_5_29.html`), never against the
 user's own WanGP: if the header is still there under focus, the WanGP page's
 console line `compact layout: no #wangp-gallery-tabs` and

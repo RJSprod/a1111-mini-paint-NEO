@@ -998,6 +998,66 @@ inputs, with twenty-two mutations); the tab's half by `layout_checks` in
 `tests/test_wangp_protocol.py` (the room announced once a change, only by a bridge that
 offers it, the pictures' shape, with four mutations). Not run against the user's WanGP.
 
+## Bridge 1.21.0: the gallery's video
+
+2026-12-09: "I think it would be a nice feature in super focus mode that we can also choose
+the video currently selected in gallery as input for the LLM", and, once its cost was known,
+"yes to all". The conversation is SD-Neo-ModelSwitchRefiner's: its studio offers **Video…**
+while the gallery shows a video, opens its trimmer on it and sends the part chosen as a clip
+(its `docs/22-forge-assistant.md` §3.71 and `docs/07-llm-studio.md` §66). This bridge says
+which video the gallery shows, and this extension says which file that is.
+
+**Offered** as `capabilities.studio_video` in the hello (`compatibility.py`,
+`plugin_info.json`), beside `studio_chat`; the tab reads it only with `studio_chat`. A bridge
+without it answers nothing, and the sibling's studio offers no Video….
+
+**The page object** gains `window.__minipaintBridge.studioVideo()`: `{src, seconds}`, or
+`null` for a gallery with no video. `src` is the address the gallery plays it from (the
+`<video>`'s `currentSrc`, else its `src`, else a `<source>`'s; a `blob:` address is none),
+`seconds` its `duration` when it is a positive number, else 0. Which video: the one the
+gallery plays over its strip (`.preview video`), else the one chosen in its strip
+(`.thumbnail-item.selected video`), else the newest - the strip's last, which is where WanGP
+puts a new result; a picture newer than the last video leaves that video the newest. Read off
+the gallery the studio marked (`studio.media`), else `#gallery`. Nothing is fetched, decoded
+or played here.
+
+**The tab** (`browser/minipaint_wangp.js`): `S.studioVideo` from the hello (with
+`studio_chat`), and **`minipaintWanGP.studioVideo()`** -> `{src, name, seconds}` or `null`:
+`null` with no studio open (`S.studioSlot`) or behind a bridge that does not say; `src` the
+page's address, at most 4,096 characters; `name` the file's own name, read from the path the
+address names (`.../file=<path>`, decoded, the last part, at most 120 characters, *WanGP's
+video* when there is none); `seconds` as the page gave it, else 0. An answer that is not an
+address is `null`.
+
+**The file** is this extension's to name: **`minipaint_neo.wangp.studio.video_file(src)`**,
+read by name by the sibling (`mc_wangp.studio_video_file`), as `presence.report()` is. An
+address names a file at most and never chooses one: what is answered is a video in WanGP's
+own outputs folder (`clipboard.outputs.folder()`) or `None` -
+- the path the address names (Gradio's `.../file=<path>`, decoded), when it is a video
+  inside that folder, links and `..` followed before it is asked;
+- else the newest video in that folder with the same file name, since Gradio may serve a copy
+  from its own cache under another path;
+- else `None`. A path outside the folder is never read, whatever the address says.
+
+It never raises, never writes, moves or deletes, and logs nothing: not the address, not a
+path, not a name. The sibling reads the file where it is, as a source to cut a clip from, and
+never copies or removes it.
+
+Renaming `studioVideo`, a key of its answer, `video_file` or the module leaves the sibling's
+studio without Video…, or its trimmer without WanGP's file, with nothing said.
+
+Checked by `tests/test_wangp_studio.py` (the address's path, the folder and its links, a copy
+found by name, the newest of two, the suffixes, failures, nothing logged); by
+`check_super_focus_makes_the_wangp_page_a_studio` in `tests/browser_intercept.py` on Gradio
+5.29's markup of WanGP's gallery (the one played, chosen and newest, a picture newer than the
+last video, a gallery of pictures, with two mutations); and by the `studioVideo` scenario in
+`tests/test_wangp_protocol.py` (no studio, the capability, the name, an answer that is not an
+address, after the studio ends, with three mutations). Not run against the user's WanGP: if
+the studio offers no Video… while WanGP's gallery plays one, the hello's
+`capabilities.studio_video` (a bridge to reinstall) and `minipaintWanGP.studioVideo()` are the
+first things to look at; if the trimmer says the video is not one of WanGP's outputs, where
+WanGP's outputs folder is (`clipboard.outputs.folder()`) is the next.
+
 ## Bridge 1.16.0: a save is seen to land
 
 `FORM_FLUSHED` gains `commits`, on the press's answer and on every probe's: an

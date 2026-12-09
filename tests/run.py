@@ -78,6 +78,10 @@ SUITES = [
     # one dict, held to its documented shape, read by ModelSwitchRefiner to
     # keep its llama-server out of WanGP's VRAM and off WanGP's cores.
     "test_wangp_presence",
+    # And the video WanGP's gallery shows, as a file in WanGP's outputs and
+    # nowhere else, for the same extension's studio conversation (bridge
+    # 1.21.0's studioVideo()).
+    "test_wangp_studio",
     # WanGP's GGUF kernels older than it asks for, said before a run does.
     "test_wangp_kernels",
     "test_interop",

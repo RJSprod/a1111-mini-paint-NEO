@@ -2273,6 +2273,47 @@ __MINIPAINT_FRAME_WRAPPER__
     return found;
   }
 
+  // The video WanGP's gallery shows (bridge 1.21.0), for the conversation to
+  // cut a clip of: {src, seconds}, else null. The one it plays - the gallery's
+  // preview - then the one chosen in its strip, then the newest, which WanGP
+  // puts last. An address on Forge's origin and nothing else: the parent asks
+  // its own server for the file, which looks for it in WanGP's outputs and
+  // nowhere else. Nothing is fetched or decoded here.
+  function studioVideo() {
+    var media = studio && studio.media ? studio.media : null;
+    if (!media) { try { media = document.querySelector("#gallery"); } catch (error) { media = null; } }
+    if (!media) { return null; }
+    var picks = [".preview video", ".thumbnail-item.selected video"];
+    for (var i = 0; i < picks.length; i += 1) {
+      var found = null;
+      try { found = media.querySelector(picks[i]); } catch (error) { found = null; }
+      var answer = videoAnswer(found);
+      if (answer) { return answer; }
+    }
+    var all = [];
+    try { all = media.querySelectorAll(".thumbnail-item video"); } catch (error) { all = []; }
+    for (var j = all.length - 1; j >= 0; j -= 1) {
+      var last = videoAnswer(all[j]);
+      if (last) { return last; }
+    }
+    return null;
+  }
+
+  function videoAnswer(video) {
+    if (!video) { return null; }
+    var src = "";
+    try {
+      src = String(video.currentSrc || video.src || video.getAttribute("src") || "");
+      if (!src) {
+        var source = video.querySelector("source[src]");
+        src = source ? String(source.src || source.getAttribute("src") || "") : "";
+      }
+    } catch (error) { src = ""; }
+    if (!src || src.indexOf("blob:") === 0) { return null; }
+    var seconds = Number(video.duration);
+    return { src: src, seconds: isFinite(seconds) && seconds > 0 ? seconds : 0 };
+  }
+
   // The conversation's room while the studio is shown, else null.
   function studioChat() {
     return studio && studio.chat && studio.chat.isConnected !== false ? studio.chat : null;
@@ -2315,7 +2356,8 @@ __MINIPAINT_FRAME_WRAPPER__
     return current ? current.scrolled : null;
   }
 
-  window.__minipaintBridge = { deliver: deliver, theme: theme, layout: layout, studioImages: studioImages, studioChat: studioChat };
+  window.__minipaintBridge = { deliver: deliver, theme: theme, layout: layout, studioImages: studioImages, studioChat: studioChat,
+                               studioVideo: studioVideo };
 
   // The bridge's own dark palette until the parent says what it wears - the
   // same first paint a managed WanGP has always had.

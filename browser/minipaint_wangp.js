@@ -468,6 +468,10 @@ window.minipaintWanGP = (function () {
         // or null. See announceStudio().
         studioChat: false,
         studioSlot: null,
+        // Bridge 1.21.0: whether the page says which video its gallery shows
+        // (`studio_video`), for the conversation to cut a clip of. See
+        // studioVideo().
+        studioVideo: false,
         // Whether the bridge in this page can take a queue request at all: the
         // handshake says, and a build that lacks a queue-critical component
         // says no while still taking an image send.
@@ -1592,6 +1596,7 @@ window.minipaintWanGP = (function () {
         S.layout = declared && !!(payload.capabilities && payload.capabilities.layout_compact === true);
         S.layoutStudio = S.layout && !!(payload.capabilities && payload.capabilities.layout_studio === true);
         S.studioChat = S.layoutStudio && !!(payload.capabilities && payload.capabilities.studio_chat === true);
+        S.studioVideo = S.studioChat && !!(payload.capabilities && payload.capabilities.studio_video === true);
         S.promptEdit = declared && !!(payload.capabilities && payload.capabilities.prompt_edit === true);
         S.settingsLoad = declared && !!(payload.capabilities && payload.capabilities.settings_load === true);
         S.promptLoras = declared && !!(payload.capabilities && payload.capabilities.prompt_loras === true);
@@ -3666,6 +3671,7 @@ window.minipaintWanGP = (function () {
         S.bridgeVersion = "";
         S.layoutStudio = false;
         S.studioChat = false;
+        S.studioVideo = false;
         S.layoutRequest = "";
         S.layoutShown = null;
         S.layoutMissing = "";
@@ -4875,6 +4881,42 @@ window.minipaintWanGP = (function () {
         });
     }
 
+    /**
+     * The video WanGP's gallery shows while the studio is open - the one it
+     * plays, else the one chosen in its strip, else the newest - as `{src,
+     * name, seconds}`, `src` an address on Forge's origin and `name` the
+     * file's own name, for the Forge Assistant's conversation to cut a clip
+     * of (bridge 1.21.0). null without a studio, without a video, or behind a
+     * bridge that does not say (`studio_video`). Nothing is fetched here; the
+     * assistant asks its own server for the file, which asks this
+     * extension's (minipaint_neo.wangp.studio), which answers only with a
+     * video in WanGP's outputs.
+     */
+    function studioVideo() {
+        if (!S.studioSlot || !S.studioVideo) { return null; }
+        const bridge = pageBridge();
+        let found = null;
+        try { found = bridge && typeof bridge.studioVideo === "function" ? bridge.studioVideo() : null; } catch (e) { found = null; }
+        if (!found || typeof found !== "object" || typeof found.src !== "string" || !found.src) { return null; }
+        const seconds = Number(found.seconds);
+        return {
+            src: found.src.slice(0, 4096),
+            name: videoName(found.src),
+            seconds: isFinite(seconds) && seconds > 0 ? seconds : 0
+        };
+    }
+
+    /** A video address's file name, for a label: the last part of the path
+     * it names (`.../file=<path>`), decoded, at most 120 characters. */
+    function videoName(src) {
+        let path = String(src || "").split(/[?#]/)[0];
+        const named = path.indexOf("file=");
+        if (named !== -1) { path = path.slice(named + 5); }
+        try { path = decodeURIComponent(path); } catch (e) { /* as it is */ }
+        const last = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+        return text(last, 120) || "WanGP's video";
+    }
+
     /** The WanGP top-level tab, through the Canvas's one tab switcher. There
      * is deliberately no second one in this file. */
     function switchToWanGP() {
@@ -5229,6 +5271,9 @@ window.minipaintWanGP = (function () {
         // it may show the model (bridge 1.20.0); the same contract.
         studio: studio,
         studioImages: studioImages,
+        // And the video WanGP's gallery shows, to cut a clip of (bridge
+        // 1.21.0); the same contract.
+        studioVideo: studioVideo,
         loadSettings: loadSettings,
         loadPromptAndLoras: loadPromptAndLoras,
         trackQueue: trackQueue,

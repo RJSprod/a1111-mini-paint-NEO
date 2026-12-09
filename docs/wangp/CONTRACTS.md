@@ -1273,6 +1273,74 @@ as such and never as a missing file. Forge's Clipboard (`clipboard/targets.py`) 
 caller: it blocks its WanGP section on a model it does not send to, or one not defined or not
 downloaded.
 
+## Conversation+'s macros (ModelSwitchRefiner, 2026-12-09)
+
+SD-Neo-ModelSwitchRefiner's **Conversation+** (its `docs/28-conversation-plus.md`) is a
+conversation in which its local model makes pictures in Forge and videos in WanGP "by calling
+macros I make". A macro is a snapshot of a tab's settings, kept under a name. A WanGP macro
+is the model the WanGP page is on, with the settings WanGP records for it. The snapshot is
+taken once, from the Forge Assistant's ⋯ menu on the WanGP tab. The macro runs later from a
+conversation with:
+- a prompt the model writes, or a fixed one;
+- a size;
+- LoRAs;
+- a first or last frame taken from the conversation.
+
+The sibling owns the macro, its name and its guide. This extension answers five questions,
+in **`minipaint_neo/wangp/macros.py`**. The sibling reads that module by name (its
+`mc_wangp.macros_module()`), as it reads `presence.report()`, and only when this package is
+loaded, `VERSION` is 1 and all five are functions. Every answer carries `version`.
+
+- **`snapshot(model=None)`** answers
+  `{ok, version, code, message, target, label, family, model, fields, snapshot, prompt, size, loras}`.
+  - The model must pass the Clipboard's readiness (`targets.readiness(fresh=True)`): WanGP
+    running, the bridge answering, the page on FL2VA, Ref2VA, LTX 2.3 Distilled or LTX 2.5
+    Distilled, and that model defined and downloaded.
+  - The settings are what WanGP records for the page's model now (`control.compose`,
+    inheriting the committed form), frozen in the one shape a job stores
+    (`executor._snapshot_from`): that is `snapshot`.
+  - `family` is the sibling's word for the target: `minimax_h3` for FL2VA and Ref2VA,
+    `ltx23`, `ltx25`. `fields` are the readiness answer's fields; with `start` among them the
+    sibling offers *first frame to video* first.
+  - What a macro may edit is read out of the settings: `prompt`, `size` from `resolution`,
+    and `loras` from `activated_loras` with each LoRA's first multiplier (`1.0;0.6` reads as
+    1.0, and a missing multiplier is 1).
+  - The sibling's page has WanGP save its form first (`minipaintWanGP.saveForSend`).
+  - Refused in a sentence, with the readiness answer's own code, otherwise.
+- **`submit(macro, prompt, images=None, size=None, loras=None)`** makes one job.
+  - `macro` is `{snapshot, target, model}` as the snapshot answered them.
+  - The size goes in as `resolution`, and the LoRAs as `activated_loras` and
+    `loras_multipliers`, on a copy of the frozen base (`settings_for`); the base is never
+    changed.
+  - `images` is `{start, end, references}`, each a PIL image or a path. Each picture is
+    staged, owned by the job, and the staged copy let go. `targets.narrow` takes out a field
+    the target is not sent.
+  - The job is server-executed, with `origin` `api`, never gated by the Clipboard's screens.
+    It is stored through `outbox.submit(..., settings=frozen)`, the one way a caller's own base
+    goes in: WanGP's own check of the job is asked **before** the job is stored (the trap
+    "Check before you store"), and the job is stored with its settings, so its turn composes
+    nothing. A caller's base needs the server executor.
+  - Answers `{ok, version, job_id, state, phase}`, or `{ok: False, code, message}` with
+    WanGP's own words when it would not run the job.
+- **`status(job_id)`** answers `{ok, version, found, state, phase, stage, error, generated}`.
+  - `phase` is one of `waiting`, `running`, `done`, `failed`, `cancelled` (`PHASES`), closed
+    words from the queue's many states.
+  - `error` is `{code, message}` or `None`, and `generated` is a count.
+  - A job the queue has swept, two minutes after it ended, is read from the outputs ledger:
+    found and done when it made a file, not found otherwise.
+- **`output_files(job_id)`** answers the files the job made, oldest first, from the outputs
+  ledger (`outputs.paths_for_job`). A file is answered only when it is still on disk, is no
+  link, and lies inside WanGP's outputs folder once both are followed (`path_of`'s rule).
+  With no outputs folder, nothing is answered.
+- **`cancel(job_id)`** is the queue's own cancel. A job WanGP has begun runs on: WanGP's queue
+  is the user's too.
+
+The journal hears `macros:` lines with model types, job ids and codes, never a prompt, a path
+or a picture. `tests/test_wangp_macros.py` holds the five, and the sibling's
+`tests/test_plus_mini_paint.py` holds how it reads them. Renaming the module, a function, a key
+of an answer or a family's word leaves every WanGP macro refused, or its video unshown, with
+nothing said here.
+
 ## Tests
 
 `tests/test_wangp_*.py`, in the existing style: a `run()` returning
@@ -1281,4 +1349,5 @@ Add the new suites to `tests/run.py`. The queue's own suites are `tests/test_wan
 `tests/test_wangp_start.py`, `tests/test_interop.py`, `tests/test_clipboard_store.py`,
 `tests/test_clipboard_outbox.py`, `tests/test_clipboard_enhance.py`, `tests/test_clipboard_ui.py` and `tests/test_queue_e2e.py`;
 the lock, the GPU report and the emergency restart are in `tests/test_wangp_runtime.py`; the card
-lease is `tests/test_wangp_turns.py` (Forge's half) and `tests/test_wangp_hold.py` (the bridge's).
+lease is `tests/test_wangp_turns.py` (Forge's half) and `tests/test_wangp_hold.py` (the bridge's);
+Conversation+'s macros are `tests/test_wangp_macros.py`.

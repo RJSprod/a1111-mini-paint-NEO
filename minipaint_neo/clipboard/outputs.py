@@ -670,6 +670,39 @@ def entry_for_file(file_id: typing.Any) -> typing.Optional[dict]:
     return None
 
 
+def paths_for_job(job_id: typing.Any) -> typing.List[pathlib.Path]:
+    """The files one job made that are still on disk, oldest first.
+
+    Read from the ledger, which keeps them after the job itself is swept from
+    the queue (two minutes after it ends): what ModelSwitchRefiner's
+    Conversation+ reads for a macro's video (``wangp.macros.output_files``).
+    The paths are WanGP's own record of what it wrote; never logged. Only a
+    file inside WanGP's outputs folder is answered, by the rule ``path_of``
+    keeps: no link, and still inside once both are followed.
+    """
+    wanted = str(job_id or "")
+    if not wanted:
+        return []
+    where = folder()
+    if where is None:
+        return []
+    with _lock:
+        entry = _entry_for_job(_load(), wanted)
+    if entry is None:
+        return []
+    found = []
+    for one in sorted(entry["files"], key=lambda one: one["at"]):
+        path = pathlib.Path(one["path"])
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            path.resolve().relative_to(where.resolve())
+        except (OSError, ValueError):
+            continue
+        found.append(path)
+    return found
+
+
 def path_of(file_id: typing.Any) -> typing.Optional[pathlib.Path]:
     """The file behind an opaque id, or ``None``. The only place a path is resolved."""
     wanted = str(file_id or "")

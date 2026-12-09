@@ -82,6 +82,9 @@ SUITES = [
     # nowhere else, for the same extension's studio conversation (bridge
     # 1.21.0's studioVideo()).
     "test_wangp_studio",
+    # And ModelSwitchRefiner's Conversation+ macros: a snapshot of WanGP's model
+    # and settings, and a job at them, checked by WanGP before it is stored.
+    "test_wangp_macros",
     # WanGP's GGUF kernels older than it asks for, said before a run does.
     "test_wangp_kernels",
     "test_interop",

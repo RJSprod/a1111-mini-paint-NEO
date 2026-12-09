@@ -1293,9 +1293,22 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
 
 - **`snapshot(model=None)`** answers
   `{ok, version, code, message, target, label, family, model, fields, snapshot, prompt, size, loras}`.
+  - `model` is the model WanGP's page is on, in the four strings the tab hears it in
+    (`minipaintWanGP.capabilities().model`: `type`, `label`, `family`, `architecture`), as
+    the Clipboard hands its own to the readiness route. The sibling's page sends it with
+    every WanGP snapshot since 2026-12-09.
+  - Without a model, WanGP is asked which model it chose last, fresh (`control.hello()`'s
+    `model_type`, its `server_config`'s `last_model_type`, bridge 1.17.0). Never the readiness
+    gate's own fallback, `control.last_hello()`: that reads only a hello the queue's thread
+    took in the last fifteen seconds, which an idle WanGP has none of. Until 2026-12-09
+    the sibling sent no model and that was the only fallback, so every WanGP snapshot of
+    the user's LTX 2.3 Distilled (`ltx2_22B_gguf`) was refused as "WanGP has not said
+    which model it is on yet" while WanGP's page sat on it. The ask blocks, so
+    `snapshot` is called off the event loop, which the sibling does.
   - The model must pass the Clipboard's readiness (`targets.readiness(fresh=True)`): WanGP
     running, the bridge answering, the page on FL2VA, Ref2VA, LTX 2.3 Distilled or LTX 2.5
-    Distilled, and that model defined and downloaded.
+    Distilled, and that model defined and downloaded. A refusal writes `macros: snapshot
+    refused: <code> (<model type>)` to the journal.
   - The settings are what WanGP records for the page's model now (`control.compose`,
     inheriting the committed form), frozen in the one shape a job stores
     (`executor._snapshot_from`): that is `snapshot`.

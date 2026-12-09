@@ -837,7 +837,12 @@ snapshots kept under a name. A WanGP macro is the model this page is on and the 
 WanGP records for it, taken from the assistant's ⋯ menu on this tab. That extension reads
 the module by name (`mc_wangp.macros_module()`), and only when its `VERSION` is 1 and it has
 all five functions:
-- `snapshot()`, behind the Clipboard's readiness gate;
+- `snapshot(model)`, behind the Clipboard's readiness gate, of the model WanGP's page says
+  it is on (the sibling's page sends `minipaintWanGP.capabilities().model`), else of the one
+  WanGP says it chose last, asked fresh. Never of `control.last_hello()`'s: that is a hello
+  the queue's thread took in the last fifteen seconds, which an idle WanGP has none of, and
+  until 2026-12-09 it was the only answer - every snapshot of the user's LTX 2.3 Distilled
+  was refused as "WanGP has not said which model it is on yet";
 - `submit()`, one server-executed `api` job at the macro's frozen settings. WanGP's own check
   is asked before it is stored (*Check before you store*), through `outbox.submit`'s
   `settings`, the one way a caller's own base goes in, and only for the server executor.
@@ -1017,6 +1022,9 @@ are one request with a deadline, and away - another tab on screen, the page hidd
 Conversation+'s macros (2026-12-09, `wangp/macros.py`) have been checked against stand-ins of
 WanGP's control plane, never against the user's own WanGP. If a WanGP macro is refused,
 look first at the journal's `macros:` lines: `a job was refused (<code>)` names the
-refusal, and the sibling's card shows the sentence. If a macro's video is made but never
+refusal, and the sibling's card shows the sentence. If a snapshot is refused,
+`snapshot refused: <code> (<model type>)` says which model it was asked about - `no model`
+means neither the sibling's page nor WanGP named one, and a line before it says why WanGP
+did not. If a macro's video is made but never
 shown, look next at whether `outputs.folder()` is where WanGP writes: a file outside it is
 never answered.

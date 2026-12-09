@@ -67,6 +67,46 @@ class Child:
         return [operation for operation, _ in self.asked]
 
 
+#: The user's LTX 2.3 Distilled on 2026-12-09: a GGUF build of the distilled checkpoint,
+#: which says what it is only through WanGP's own definition.
+GGUF = "ltx2_22B_gguf"
+
+
+class WanGP(Child):
+    """A WanGP with the real readiness decision in front of it: its hello says the model
+    WanGP last chose (``server_config``'s ``last_model_type``, bridge 1.17.0) and its
+    model check says what a model is, from WanGP's definition - the user's GGUF build is
+    LTX 2.3 Distilled only by its architecture and pipeline."""
+
+    def __init__(self, last_model=GGUF, hello_status=200, **kwargs):
+        super().__init__(**kwargs)
+        self.last_model, self.hello_status = last_model, hello_status
+
+    def __call__(self, operation, payload):
+        if operation == protocol.CONTROL_HELLO:
+            self.asked.append((operation, payload))
+            if self.hello_status == "raises":
+                raise RuntimeError("the control socket went away")
+            if self.hello_status != 200:
+                return self.hello_status, {"ok": False, "code": "CONTROL_UNAVAILABLE"}
+            return 200, {"ok": True, "can_execute": True, "can_compose": True, "service": True,
+                         "model_type": self.last_model,
+                         "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True}}
+        if operation == protocol.CONTROL_MODEL:
+            self.asked.append((operation, payload))
+            wanted = payload.get("model_type")
+            known = wanted in (GGUF, "minimax_h3_fl2va")
+            return 200, {"ok": True, "model_type": wanted, "defined": known,
+                         "label": "LTX-2 2.3 Distilled GGUF" if wanted == GGUF else "MiniMax H3 FL2VA",
+                         "architecture": "ltx2_22B" if wanted == GGUF else "minimax_h3_fl2va",
+                         "pipeline": "distilled" if wanted == GGUF else "",
+                         "checked": True, "files": 3, "missing_count": 0}
+        return super().__call__(operation, payload)
+
+    def composed_for(self):
+        return [payload.get("model_type") for operation, payload in self.asked if operation == protocol.CONTROL_COMPOSE]
+
+
 def ready(model=None, fresh=False):
     return {"ready": True, "code": "", "message": "Ready", "target": targets.TARGET_LTX23,
             "target_label": targets.LABELS[targets.TARGET_LTX23], "model": dict(LTX),
@@ -152,8 +192,9 @@ def snapshot_checks(r: Results) -> None:
     r.check("and what is editable in it: the prompt, the size and the LoRAs",
             answer["prompt"] == SETTINGS["prompt"] and answer["size"] == {"width": 1280, "height": 720}
             and len(answer["loras"]) == 2)
+    composed = [payload for operation, payload in child.asked if operation == protocol.CONTROL_COMPOSE]
     r.check("the settings were read inheriting the committed form",
-            child.asked and child.asked[0][1].get("inherit") is True)
+            len(composed) == 1 and composed[0].get("inherit") is True, str(child.operations()))
     control.use_transport(Child(compose_ok=False))
     try:
         answer = macros.snapshot()
@@ -173,6 +214,86 @@ def snapshot_checks(r: Results) -> None:
     r.check("each target is named in ModelSwitchRefiner's words: both MiniMax H3 variants one family",
             words == {targets.TARGET_FL2VA: "minimax_h3", targets.TARGET_REF2VA: "minimax_h3",
                       targets.TARGET_LTX25: "ltx25"}, str(words))
+
+
+def page_model_checks(r: Results, scratch) -> None:
+    """Which model a snapshot asks about, under the real readiness decision.
+
+    Every other check here stands in for that decision, and so none of them saw this:
+    on 2026-12-09 the user's WanGP page was on LTX 2.3 Distilled (``ltx2_22B_gguf``) and
+    every snapshot was refused as "WanGP has not said which model it is on yet".
+    ModelSwitchRefiner named no model, and the gate's own fallback reads only a hello the
+    queue's thread took in the last fifteen seconds - which an idle WanGP has none of.
+    """
+    setup(scratch)
+    targets.use_readiness(None)
+    targets.forget()
+    control.reset_for_tests()
+    wangp = WanGP()
+    control.use_transport(wangp)
+    try:
+        answer = macros.snapshot()
+    finally:
+        control.use_transport(None)
+    r.check("with no model named and no hello taken lately, WanGP is asked which model it last chose",
+            answer["ok"] and answer["target"] == targets.TARGET_LTX23 and answer["family"] == "ltx23"
+            and answer["model"].get("type") == GGUF,
+            str({key: answer.get(key) for key in ("ok", "code", "message", "target")}))
+    r.check("and its settings are read for that model", wangp.composed_for() == [GGUF], str(wangp.composed_for()))
+
+    targets.forget()
+    control.reset_for_tests()
+    wangp = WanGP(last_model="minimax_h3_fl2va")
+    control.use_transport(wangp)
+    try:
+        answer = macros.snapshot({"type": GGUF, "label": "LTX-2 2.3 Distilled GGUF", "family": "ltx2",
+                                  "architecture": "ltx2_22B"})
+    finally:
+        control.use_transport(None)
+    r.check("a model the page names is the one a snapshot is of, whatever WanGP chose last",
+            answer["ok"] and answer["target"] == targets.TARGET_LTX23 and wangp.composed_for() == [GGUF],
+            str({key: answer.get(key) for key in ("ok", "code", "target")}))
+    r.check("and WanGP is not asked then", protocol.CONTROL_HELLO not in wangp.operations(), str(wangp.operations()))
+
+    lines = []
+    original = outbox._journal  # noqa: SLF001
+    outbox._journal = lambda message: lines.append(str(message))  # noqa: SLF001
+    try:
+        for name, wangp in (("names no model", WanGP(last_model="")), ("names no model type", WanGP(last_model="../x")),
+                            ("does not answer", WanGP(hello_status=503)),
+                            ("cannot be reached", WanGP(hello_status="raises"))):
+            targets.forget()
+            control.reset_for_tests()
+            control.use_transport(wangp)
+            try:
+                answer = macros.snapshot()
+            finally:
+                control.use_transport(None)
+            r.check(f"a WanGP that {name} is refused in the gate's own words, with nothing composed",
+                    answer["ok"] is False and answer["code"] == errors.TARGET_UNKNOWN and not wangp.composed_for(),
+                    str({key: answer.get(key) for key in ("ok", "code")}))
+    finally:
+        outbox._journal = original  # noqa: SLF001
+    r.check("the journal says why WanGP could not say, and what each refusal was",
+            lines == ["macros: snapshot refused: TARGET_UNKNOWN (no model)",
+                      "macros: snapshot refused: TARGET_UNKNOWN (not a model type)",
+                      "macros: snapshot: WanGP did not say which model it is on (CONTROL_UNAVAILABLE)",
+                      "macros: snapshot refused: TARGET_UNKNOWN (no model)",
+                      "macros: snapshot: WanGP did not say which model it is on (RuntimeError)",
+                      "macros: snapshot refused: TARGET_UNKNOWN (no model)"], str(lines))
+    outbox.use_running(lambda: False)
+    targets.forget()
+    control.reset_for_tests()
+    wangp = WanGP()
+    control.use_transport(wangp)
+    try:
+        answer = macros.snapshot()
+    finally:
+        control.use_transport(None)
+        outbox.use_running(lambda: True)
+    r.check("and a WanGP that is not running is said to be not running",
+            answer["ok"] is False and answer["code"] == errors.WANGP_NOT_RUNNING, str(answer.get("code")))
+    targets.use_readiness(ready)
 
 
 def macro():
@@ -372,6 +493,7 @@ def run() -> Results:
             setup(scratch)
             parsing_checks(r)
             snapshot_checks(r)
+            page_model_checks(r, str(pathlib.Path(scratch) / "model"))
             submit_checks(r, str(pathlib.Path(scratch) / "submit"))
             status_checks(r, str(pathlib.Path(scratch) / "status"))
             quiet_checks(r, str(pathlib.Path(scratch) / "quiet"))

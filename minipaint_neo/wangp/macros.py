@@ -11,7 +11,9 @@ taken from the conversation. It reads this module by name, as it reads
 ``snapshot(model=None)``
     The model the WanGP page is on (``targets.readiness``: running, answering, one of the
     four the Clipboard sends to, defined and downloaded) and the settings WanGP records
-    for it now (``control.compose``, inheriting the committed form). Answers
+    for it now (``control.compose``, inheriting the committed form). ``model`` is the
+    page's, in the four strings its tab hears it in; without one, WanGP is asked which
+    model it chose last (:func:`_model_to_snapshot`). Answers
     ``{ok, code, message}`` and, when ok, ``target``, ``label``, ``family``, ``model``,
     ``fields``, ``snapshot`` (the frozen base, the shape a job stores), and what is
     editable in it: ``prompt``, ``size`` and ``loras``. Refused in a sentence otherwise.
@@ -136,14 +138,51 @@ def loras_of(settings: typing.Mapping[str, typing.Any]) -> typing.List[dict]:
     return found
 
 
+def _model_to_snapshot(model: typing.Any) -> dict:
+    """The model a snapshot is of: the page's, when the caller names it, else the one
+    WanGP chose last, asked of WanGP now.
+
+    The page's model is what the Clipboard asks about too, and it wins: it is the
+    model on the screen the snapshot was pressed from. Without one, WanGP is asked
+    here, fresh - its hello's ``model_type``, WanGP's own record of the model last
+    chosen in any page (``server_config``'s ``last_model_type``, bridge 1.17.0). The
+    readiness gate's own fallback reads only a hello the queue's thread took in the
+    last fifteen seconds, which an idle WanGP has none of: until 2026-12-09 every
+    snapshot asked without a model was refused as "WanGP has not said which model it
+    is on yet" while WanGP's page sat on LTX 2.3 Distilled. This runs on a caller's
+    worker thread, never on the event loop (``control.last_hello``), so it may ask.
+    """
+    from ..clipboard import enhance
+    from . import control
+
+    block = enhance.model_block(model)
+    if block.get("type"):
+        return block
+    try:
+        hello = control.hello(timeout=control.MODEL_TIMEOUT)
+    except IntegrationError as error:
+        _journal(f"snapshot: WanGP did not say which model it is on ({error.code})")
+        return block
+    except Exception as error:  # noqa: BLE001 - the gate says what is wrong, in its own words
+        _journal(f"snapshot: WanGP did not say which model it is on ({type(error).__name__})")
+        return block
+    # A name that is no model type is refused by the gate in its own words.
+    return dict(block, type=str(hello.get("model_type") or "")[:120])
+
+
 def snapshot(model: typing.Any = None) -> dict:
     """The model the WanGP page is on and its settings now, as a macro keeps them."""
     from ..clipboard import executor, targets
-    from . import control
+    from . import control, protocol
 
-    view = targets.readiness(model, fresh=True)
+    asked = _model_to_snapshot(model)
+    view = targets.readiness(asked, fresh=True)
     if not view.get("ready"):
-        return _refusal(view.get("code") or errors.TARGET_UNKNOWN, view.get("message") or "")
+        code = view.get("code") or errors.TARGET_UNKNOWN
+        name = str(asked.get("type") or "")
+        said = name[:40] if protocol.MODEL_TYPE_RE.match(name) else "not a model type" if name else "no model"
+        _journal(f"snapshot refused: {code} ({said})")
+        return _refusal(code, view.get("message") or "")
     block = dict(view.get("model") or {})
     model_type = str(block.get("type") or "")
     try:

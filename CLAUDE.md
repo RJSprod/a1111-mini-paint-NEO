@@ -12,7 +12,7 @@ because it was learned the hard way.
 ```
 pip install -r tests/requirements.txt
 python -m playwright install chromium
-python tests/run.py                    # 37 suites; every one must run
+python tests/run.py                    # 38 suites; every one must run
 python tests/run.py --affected         # while working: only the suites a change reaches
 ```
 
@@ -830,6 +830,29 @@ trimmer without WanGP's file, with nothing said; `docs/wangp/CONTRACTS.md` (*Bri
 the gallery's video*) has it, `tests/test_wangp_studio.py`, the `studioVideo` scenario and
 `check_super_focus_makes_the_wangp_page_a_studio` hold it.
 
+A thirteenth is shared since 2026-12-09, and it is this extension's: **Conversation+'s
+macros**, `minipaint_neo/wangp/macros.py`. That extension's Conversation+ (its docs/28) is a
+conversation in which its model makes pictures in Forge and videos in WanGP with macros:
+snapshots kept under a name. A WanGP macro is the model this page is on and the settings
+WanGP records for it, taken from the assistant's ⋯ menu on this tab. That extension reads
+the module by name (`mc_wangp.macros_module()`), and only when its `VERSION` is 1 and it has
+all five functions:
+- `snapshot()`, behind the Clipboard's readiness gate;
+- `submit()`, one server-executed `api` job at the macro's frozen settings. WanGP's own check
+  is asked before it is stored (*Check before you store*), through `outbox.submit`'s
+  `settings`, the one way a caller's own base goes in, and only for the server executor.
+- `status()`, in closed `phase` words;
+- `output_files()`, from the outputs ledger (`outputs.paths_for_job`): only files inside
+  WanGP's outputs folder, no link;
+- `cancel()`, the queue's own.
+
+`family` is that extension's word for the target: `minimax_h3` for FL2VA and Ref2VA,
+`ltx23`, `ltx25`. Renaming the module, a function, a key of an answer or a family's word
+leaves every WanGP macro refused, or its video unshown, with nothing said here.
+`docs/wangp/CONTRACTS.md` (*Conversation+'s macros*) has it, and `tests/test_wangp_macros.py`
+holds it. It holds nothing open: the sibling follows a job by asking `status()` every two
+seconds in its own process, and no page of this extension's is involved.
+
 The Clipboard's own presses - the tab's Add to Queue and the gallery popup's
 Generate - are gated since 2026-10-03 by `clipboard/targets.py`: WanGP running,
 the bridge answering the model check (bridge 1.13.0, `control.model`), the page
@@ -989,3 +1012,9 @@ nothing open (the user's "no live connection", again): the listing and each post
 are one request with a deadline, and away - another tab on screen, the page hidden
 - both of its videos let go of their files rather than pause, because a paused
 <video> can keep its download half read and open for as long as the page lives.
+Conversation+'s macros (2026-12-09, `wangp/macros.py`) have been checked against stand-ins of
+WanGP's control plane, never against the user's own WanGP. If a WanGP macro is refused,
+look first at the journal's `macros:` lines: `a job was refused (<code>)` names the
+refusal, and the sibling's card shows the sentence. If a macro's video is made but never
+shown, look next at whether `outputs.folder()` is where WanGP writes: a file outside it is
+never answered.

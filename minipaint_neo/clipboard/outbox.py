@@ -1223,6 +1223,7 @@ def submit(
     inherit: typing.Optional[bool] = None,
     require_ready: typing.Optional[bool] = None,
     typed_prompt: typing.Optional[str] = None,
+    settings: typing.Optional[typing.Mapping[str, typing.Any]] = None,
 ) -> dict:
     """Append a job. The request is normalised here, so a bad one is refused
     before it is stored.
@@ -1277,6 +1278,13 @@ def submit(
     typed, at the top of the prompt history the composer's History button
     shows (``prompts``). ``typed_prompt`` is that text when the request's own
     prompt is not it - a retry that carries a prompt already written from it.
+
+    ``settings`` is a caller's own frozen base, in the shape a job stores
+    (``_normalize_snapshot``): ModelSwitchRefiner's Conversation+ macros
+    (``wangp.macros``), whose settings were taken when the macro was made
+    and are the point of it. Such a job is never composed: WanGP is asked
+    whether it would run it, before it is stored (the same check as a
+    Clipboard press's), and it is stored with them. Server-executed only.
     """
     from .. import interop
 
@@ -1313,8 +1321,15 @@ def submit(
     flushed = settings_flush if settings_flush in protocol.FLUSH_OUTCOMES else ""
     inheriting = inherit_settings() if inherit is None else bool(inherit)
     frozen: typing.Optional[dict] = None
+    if settings is not None and not server:
+        raise IntegrationError(errors.REQUEST_INVALID, "settings given by a caller need the server executor")
     try:
-        if server and ready is not None:
+        if settings is not None:
+            # A caller's own base (a Conversation+ macro), checked by WanGP
+            # before anything is stored - "Check before you store" - and the
+            # job born with it.
+            frozen = _settings_given(settings, normalised, owned)
+        elif server and ready is not None:
             # The Clipboard's and the gallery's own presses, with WanGP ready
             # to be asked: the settings the page has just saved are read now,
             # and WanGP asked whether it would run the job, BEFORE anything is
@@ -1369,6 +1384,30 @@ def _settings_at_press(
     except Exception as error:  # noqa: BLE001 - its turn still composes it
         _journal(f"press: settings not read at the press ({type(error).__name__}); composed at the job's turn")
         return None
+
+
+def _settings_given(
+    settings: typing.Mapping[str, typing.Any],
+    request: typing.Mapping[str, typing.Any],
+    owned: typing.Mapping[str, typing.Any],
+) -> dict:
+    """A caller's frozen base, normalised, and WanGP's word on the job at it.
+
+    Raises when it holds no settings, and WanGP's own refusal when WanGP would
+    not run the job (``WANGP_VALIDATION_REFUSED``); a check that cannot be made
+    - WanGP stopped, an older bridge - stores the job unchecked, and WanGP
+    checks it when it queues it, as it does a Clipboard press's.
+    """
+    from . import executor
+
+    captured = _normalize_snapshot(dict(settings, captured_at=settings.get("captured_at") or _now()))
+    if captured is None or not captured["settings"]:
+        raise IntegrationError(errors.REQUEST_INVALID, "the given settings hold nothing")
+    media, missing = executor._media_for({"inputs": _normalize_inputs(owned)})
+    if missing:
+        raise IntegrationError(errors.JOB_INPUT_MISSING, f"{missing} could not be kept")
+    checked = executor._check_at_press(captured, media, request.get("prompt"))
+    return {"snapshot": captured, "model": None, "checked": checked}
 
 
 def _note_frozen(job: typing.Mapping[str, typing.Any], frozen: typing.Mapping[str, typing.Any]) -> None:

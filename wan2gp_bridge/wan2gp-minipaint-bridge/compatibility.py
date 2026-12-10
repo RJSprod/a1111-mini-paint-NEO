@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
-BRIDGE_VERSION = "1.21.0"
+BRIDGE_VERSION = "1.22.0"
 
 #: The early filter, and only the early filter. Section 14.2: a version string
 #: alone never proves compatibility - functional resolution does - but a build
@@ -571,6 +571,23 @@ PRELOAD_POLICY = "preload_model_policy"
 #: Forge sent no name.
 HOLD_PROCESS_ID = "minipaint_card_lease"
 HOLD_PROCESS_NAME = "Forge"
+
+# ------------------------------------------- a task's progress (1.22.0) --
+#
+# How far the task WanGP is running has got, read by the tracker on each of
+# its passes (``execution.Executor._progress``). REMEMBERED, NOT CHECKED: these
+# names and shapes are WanGP's as they were once read from its wgp.py, and were
+# not confirmed against its source when 1.22.0 was written. WanGP's step
+# callback leaves ``[(step, total), status text, ...]`` under ``progress_args``
+# - a share done may stand where the pair is - and its status line is in
+# ``progress_status`` or ``status``. Each is read defensively: a value of any
+# other shape is nothing said, and a task WanGP says nothing about is reported
+# by its elapsed time alone. The journal's ``progress:`` line names which of
+# these keys a task's WanGP had, and it is the first thing to read when no
+# progress appears.
+PROGRESS_ARGS_KEY = "progress_args"
+PROGRESS_STATUS_KEY = "progress_status"
+PROGRESS_KEYS: typing.Tuple[str, ...] = (PROGRESS_ARGS_KEY, PROGRESS_STATUS_KEY, GEN_STATUS_KEY)
 
 #: What the queue operation cannot do without. The image send keeps working
 #: on a build that lacks any of these; a queue request is refused with

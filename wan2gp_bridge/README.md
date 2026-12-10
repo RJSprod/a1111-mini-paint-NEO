@@ -226,6 +226,14 @@ everything made since it was sent, and says so in its hello
 (`capabilities.queue_many`): with it, Forge hands WanGP every Clipboard job the
 moment it is ready instead of one at a time, and several of Forge's tasks can
 wait in WanGP's queue without taking each other's videos.
+Bridge 1.22.0 says how far a running unattended task has got - the step and the
+count of them, or the share done, WanGP's status line and the seconds it has run
+- on its ledger record (`progress`, and `capabilities.progress` in the hello),
+read off WanGP's shared `gen` (`progress_args`, `progress_status`, `status`) as
+those keys were remembered from WanGP, not checked against its source: what
+they hold when a task starts is the task before's and counts for nothing until
+it moves, anything in another shape is no steps, and WanGP's console says once a
+task, by key name alone, whether WanGP reported steps (`progress:` lines).
 
 Adding a new receiver - a control image, a positioned reference - is three
 declarations and no new machinery: a row in `compatibility.COMPONENTS`, a row

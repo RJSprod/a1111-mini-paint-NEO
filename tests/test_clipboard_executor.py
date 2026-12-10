@@ -365,6 +365,52 @@ def walkaway_checks(r: Results, clock) -> None:
         _restore(monkey)
 
 
+def progress_checks(r: Results, clock) -> None:
+    """How far WanGP has got (bridge 1.22.0) reaches the job by the follow alone:
+    the executor's look at the child carries the record's ``progress`` onto the
+    job while it generates, replaces it at every look, and lets it go when the
+    job is over. With no browser, as everything here."""
+    _setup(clock)
+    job = outbox.submit(_request(), PAGE)
+    execution_id = job["execution_id"]
+    runtime = FakeRuntime()
+    child = FakeChild(clock)
+    monkey = []
+    _install(monkey, runtime)
+    try:
+        control.use_transport(child)
+        for _ in range(6):  # admitted -> ensuring -> started -> composing -> card -> submitted
+            executor.step()
+        r.check("the job reached WanGP with no progress of its own", outbox.get(job["job_id"])["progress"] is None
+                and len(child.submissions) == 1, str(outbox.get(job["job_id"])["state"]))
+        child.generating(execution_id)
+        child.records[execution_id]["progress"] = {"step": 3, "steps": 12, "text": "Denoising", "elapsed": 6.0}
+        executor.step()
+        followed = outbox.get(job["job_id"])
+        r.check("a look at a generating task carries its progress onto the job",
+                followed["state"] == outbox.GENERATION_RUNNING
+                and followed["progress"] == {"step": 3, "steps": 12, "fraction": 0.25, "text": "Denoising", "elapsed": 6.0},
+                str(followed["progress"]))
+        child.records[execution_id]["progress"] = {"step": 9, "steps": 12, "text": "Denoising", "elapsed": 18.0}
+        executor.step()
+        r.check("and the next look replaces it", outbox.get(job["job_id"])["progress"]["step"] == 9,
+                str(outbox.get(job["job_id"])["progress"]))
+        child.generating(execution_id)
+        executor.step()
+        r.check("a child that says none - a bridge before 1.22.0 - leaves none, never the last word",
+                outbox.get(job["job_id"])["state"] == outbox.GENERATION_RUNNING
+                and outbox.get(job["job_id"])["progress"] is None)
+        child.records[execution_id]["progress"] = {"step": 11, "steps": 12}
+        executor.step()
+        child.finish(execution_id)
+        executor.step()
+        done = outbox.get(job["job_id"])
+        r.check("a finished job has none", done["state"] == outbox.COMPLETED and done["progress"] is None, str(done["progress"]))
+    finally:
+        control.use_transport(None)
+        _restore(monkey)
+
+
 def card_checks(r: Results, clock) -> None:
     """The wait that is the feature: never on top of the user's own run."""
     _setup(clock)
@@ -1736,6 +1782,7 @@ def run() -> Results:
     clock = _Clock()
     admission_checks(r, clock)
     walkaway_checks(r, clock)
+    progress_checks(r, clock)
     card_checks(r, clock)
     stuck_card_checks(r, clock)
     many_checks(r, clock)

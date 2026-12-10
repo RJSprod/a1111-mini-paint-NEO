@@ -103,6 +103,118 @@ def bridge_module():
     return module
 
 
+# ------------------------------------------------ the execution record --
+
+#: Every key a ledger record carries to Forge, closed. A key that goes missing
+#: breaks Forge's reader and the sibling extension behind it with nothing said,
+#: and a key that creeps in crosses the control plane unread by anyone.
+EXECUTION_RECORD_KEYS = {
+    "execution_id", "state", "stage", "position", "queue_depth", "submitted_at", "finished_at",
+    "generated_files", "file_count", "code", "message", "residency_key", "reload_reason", "instance",
+    # Bridge 1.22.0.
+    "progress",
+}
+#: And the keys of its ``progress``, closed the same way (bridge 1.22.0).
+PROGRESS_KEYS = {"step", "steps", "fraction", "text", "elapsed"}
+
+
+def execution_record_checks(r: Results) -> None:
+    """The ledger record's keys, and bridge 1.22.0's ``progress`` in it.
+
+    Held for both copies: the bridge writes the record with its own and Forge
+    reads it with the other, so the same input has to come out the same on
+    both sides - which the byte check above makes true, and this makes sure is
+    a promise worth keeping.
+    """
+    execution_id = "0123456789abcdef" * 2
+    reading = {"step": 3, "steps": 8, "fraction": 0.9, "text": "Denoising", "elapsed": 12.34}
+    for name, module in (("Forge's copy", protocol), ("the bridge's copy", bridge_module())):
+        record = module.normalize_execution_record({"execution_id": execution_id, "state": module.EXEC_RUNNING,
+                                                    "progress": reading, "stray": "never carried"})
+        r.check(f"{name}: a record carries exactly its keys, progress among them",
+                set(record) == EXECUTION_RECORD_KEYS, str(sorted(set(record) ^ EXECUTION_RECORD_KEYS)))
+        r.check(f"{name}: and progress exactly its own",
+                set(module.PROGRESS_KEYS) == PROGRESS_KEYS and isinstance(record["progress"], dict)
+                and set(record["progress"]) == PROGRESS_KEYS, str(record["progress"]))
+        r.check(f"{name}: the share done is the step over the count when both are known, never what was sent beside them",
+                record["progress"] == {"step": 3, "steps": 8, "fraction": 0.375, "text": "Denoising", "elapsed": 12.3},
+                str(record["progress"]))
+        for state in module.EXEC_STATES:
+            if state == module.EXEC_RUNNING:
+                continue
+            other = module.normalize_execution_record({"execution_id": execution_id, "state": state, "progress": reading})
+            r.check(f"{name}: a record that is {state} carries no progress, whatever it was sent",
+                    other["progress"] is None, str(other["progress"]))
+        older = module.normalize_execution_record({"execution_id": execution_id, "state": module.EXEC_RUNNING})
+        r.check(f"{name}: a running record from an older bridge carries none, and says nothing more",
+                older["progress"] is None and set(older) == EXECUTION_RECORD_KEYS)
+        unreadable = module.normalize_execution_record({"state": "exploded", "progress": reading})
+        r.check(f"{name}: an unreadable record is unknown, with no progress", unreadable["state"] == module.EXEC_UNKNOWN
+                and unreadable["progress"] is None)
+
+        table = (
+            ("no progress at all", None, None),
+            ("a list is not a reading", [3, 8], None),
+            ("text is not a reading", "3/8", None),
+            ("an empty reading is elapsed time only", {}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a step past the count is the count", {"step": 9, "steps": 8},
+             {"step": 8, "steps": 8, "fraction": 1.0, "text": "", "elapsed": 0.0}),
+            ("a step at nought is a step", {"step": 0, "steps": 8},
+             {"step": 0, "steps": 8, "fraction": 0.0, "text": "", "elapsed": 0.0}),
+            ("a count of nought is no steps, and the share beside it stands", {"step": 3, "steps": 0, "fraction": 0.5},
+             {"step": None, "steps": None, "fraction": 0.5, "text": "", "elapsed": 0.0}),
+            ("a step with no count is no steps", {"step": 3}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a count with no step is no steps", {"steps": 8}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a negative step is no steps", {"step": -1, "steps": 8},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a yes is not a step", {"step": True, "steps": 8},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("nor a count", {"step": 1, "steps": True},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a step in decimals is not a whole one", {"step": 3.0, "steps": 8},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a count past the bound is no count", {"step": 1, "steps": module.PROGRESS_STEPS_MAX + 1},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("the bound itself is a count", {"step": 1, "steps": module.PROGRESS_STEPS_MAX},
+             {"step": 1, "steps": module.PROGRESS_STEPS_MAX, "fraction": round(1 / module.PROGRESS_STEPS_MAX, 4),
+              "text": "", "elapsed": 0.0}),
+            ("a share above one is one", {"fraction": 1.7}, {"step": None, "steps": None, "fraction": 1.0, "text": "", "elapsed": 0.0}),
+            ("a share below nought is nought", {"fraction": -0.2},
+             {"step": None, "steps": None, "fraction": 0.0, "text": "", "elapsed": 0.0}),
+            ("a share that is no number is none", {"fraction": float("nan")},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("nor is a yes", {"fraction": True}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("nor text", {"fraction": "0.5"}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("a status line is one printable line", {"text": "Denoising\n  step\t3 \x1b[0m"},
+             {"step": None, "steps": None, "fraction": None, "text": "Denoising step 3 [0m", "elapsed": 0.0}),
+            ("and cut to its length", {"text": "x" * 500},
+             {"step": None, "steps": None, "fraction": None, "text": "x" * module.PROGRESS_TEXT_MAX, "elapsed": 0.0}),
+            ("text that is not text is none", {"text": 7}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("time run is never negative", {"elapsed": -5}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("nor past a week", {"elapsed": 1e12},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": module.PROGRESS_ELAPSED_MAX}),
+            ("nor endless", {"elapsed": float("inf")}, {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+            ("nor a number too large to be one", {"elapsed": 10 ** 400},
+             {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0}),
+        )
+        for label, given, wanted in table:
+            got = module.normalize_progress(given)
+            r.check(f"{name}: progress - {label}", got == wanted, repr(got))
+
+    plugin = bridge_module()
+    r.check("both copies bound a reading alike",
+            (plugin.PROGRESS_STEPS_MAX, plugin.PROGRESS_TEXT_MAX, plugin.PROGRESS_ELAPSED_MAX)
+            == (protocol.PROGRESS_STEPS_MAX, protocol.PROGRESS_TEXT_MAX, protocol.PROGRESS_ELAPSED_MAX)
+            and protocol.PROGRESS_TEXT_MAX == 120)
+    r.check("a hello that says progress is read as saying it, in both copies",
+            protocol.normalize_control_hello({"capabilities": {"progress": True}})["capabilities"]["progress"] is True
+            and plugin.normalize_control_hello({"capabilities": {"progress": True}})["capabilities"]["progress"] is True)
+    r.check("and one that leaves it out, or says it in any other way, as an older bridge",
+            all(module.normalize_control_hello(raw)["capabilities"]["progress"] is False
+                for module in (protocol, plugin)
+                for raw in ({}, {"capabilities": {}}, {"capabilities": {"progress": "yes"}}, {"capabilities": ["progress"]})))
+
+
 # ------------------------------------------------------------ the browser --
 
 
@@ -6590,6 +6702,7 @@ def recovery_checks(r: Results) -> None:
 def run() -> Results:
     r = Results("wangp protocol")
     copy_checks(r)
+    execution_record_checks(r)
     queue_request_checks(r)
     browser_checks(r)
     envelope_checks(r)

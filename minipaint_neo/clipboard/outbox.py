@@ -734,6 +734,10 @@ def _normalize(raw: typing.Any) -> typing.Optional[dict]:
         #: bridge's record, ``record_execution``): from then on it is WanGP's,
         #: and the Clipboard's queue no longer lists it.
         "reached_wangp": bool(raw.get("reached_wangp")),
+        #: How far WanGP has got with this job's task (bridge 1.22.0), as the
+        #: bridge's last record said - only while the job is generating. A job
+        #: that waits, or is over, has none, whatever was written before.
+        "progress": protocol.normalize_progress(raw.get("progress")) if state == GENERATION_RUNNING else None,
     }
 
 
@@ -748,6 +752,12 @@ def _load() -> typing.List[dict]:
 
 
 def _save(jobs: typing.List[dict]) -> None:
+    for job in jobs:
+        if job.get("progress") is not None and job.get("state") != GENERATION_RUNNING:
+            # How far a task had got is the running job's alone (bridge 1.22.0):
+            # whatever moved it on - its record, a cancel, a failure - it is
+            # written without it.
+            job["progress"] = None
     config.write_document(OUTBOX_NAME, {"schema": SCHEMA, "jobs": jobs})
 
 
@@ -806,6 +816,11 @@ def public(job: typing.Mapping[str, typing.Any]) -> dict:
         # then on the job is WanGP's, and the Clipboard's queue, which is
         # for what has not got there, stops listing it (``ui.job_is_over``).
         "reached_wangp": bool(job.get("reached_wangp")),
+        # How far WanGP has got with it (bridge 1.22.0, ``record_execution``):
+        # the step and the count, the share done, WanGP's status line and the
+        # seconds it has run - and None whenever the job is not generating
+        # (``_save``, ``_normalize``).
+        "progress": dict(job["progress"]) if job.get("progress") else None,
     }
 
 
@@ -963,6 +978,7 @@ def _blank(job_id: str, now: float) -> dict:
         "inputs_released": False,
         "settings_flush": "",
         "inherit_settings": False,
+        "progress": None,
     }
 
 
@@ -2179,6 +2195,11 @@ def record_execution(
         fields["child_instance"] = child_instance
     if normalised["generated_files"]:
         fields["generated_files"] = normalised["generated_files"]
+    # The bridge's latest word on how far the task has got (1.22.0): None from
+    # an older bridge and on any record that is not running, never the word
+    # before - and gone from a job that is not generating whatever a caller
+    # moved it to (``_save``).
+    fields["progress"] = normalised["progress"]
     chosen = state or _state_for_record(normalised)
     if normalised["state"] in (protocol.EXEC_FAILED, protocol.EXEC_UNKNOWN) and chosen in (FAILED, EXECUTION_UNKNOWN):
         fields["error"] = {

@@ -1607,8 +1607,8 @@ def session_checks(r: Results) -> None:
     bridge.resolve()
     bridge.state_keys = (compatibility.SESSION_STATE,) + tuple(k for k in bridge.state_keys if k != compatibility.SESSION_STATE)
     handshake = bridge.compat.handshake(bridge_session="s", environ=environ)
-    r.check("the handshake offers the session capability, and the bridge is 1.21.0",
-            compatibility.BRIDGE_VERSION == "1.21.0"
+    r.check("the handshake offers the session capability, and the bridge is 1.22.0",
+            compatibility.BRIDGE_VERSION == "1.22.0"
             and handshake["capabilities"].get("session") is True)
     r.check("and, from 1.11.0, says the page may be made compact under focus (LAYOUT_STATE)",
             handshake["capabilities"].get("layout_compact") is True, str(handshake["capabilities"]))
@@ -1622,9 +1622,10 @@ def session_checks(r: Results) -> None:
             handshake["capabilities"].get("theme") is True and handshake["capabilities"].get("theme_palette") is True
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
-    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room and the gallery's video among its capabilities",
-            info.get("version") == "1.21.0" and info.get("bridge_version") == "1.21.0"
+    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video and a running task's progress among its capabilities",
+            info.get("version") == "1.22.0" and info.get("bridge_version") == "1.22.0"
             and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
+            and "progress" in (info.get("capabilities") or [])
             and "studio_video" in (info.get("capabilities") or [])
             and "prompt_edit" in (info.get("capabilities") or []) and "layout_studio" in (info.get("capabilities") or [])
             and "settings_load" in (info.get("capabilities") or [])
@@ -2054,6 +2055,252 @@ def many_queued_checks(r: Results) -> None:
         shutil.rmtree(str(scratch), ignore_errors=True)
 
 
+def progress_checks(r: Results) -> None:
+    """How far a running task has got, read off WanGP's shared state and carried
+    on its ledger record (bridge 1.22.0, ``capabilities.progress``).
+
+    WanGP's own shapes - ``progress_args`` as ``[(step, total), status, ...]``, a
+    status line in ``progress_status`` or ``status`` - are remembered, not checked
+    against its source, so what is held here is the reading's own discipline:
+    only two whole numbers with a count above nought are steps and only a share
+    in [0, 1] is a share; what WanGP's keys held when a task started is the task
+    before's, and counts for nothing until it moves; a value WanGP's page takes
+    away once drawn is kept; a record carries progress only while its task runs,
+    with the time it has run; and the journal says once a task which keys WanGP
+    wrote - names, never a value. WanGP's run is played by hand, every pass of the
+    tracker one the check made.
+    """
+    _compatibility, _compose, control, execution, _ledger, protocol = _modules()
+    now = {"t": 20_000.0}
+    # What the task before left behind: its last step and its status line.
+    gen = {"queue": [], "in_progress": False, "file_list": [],
+           "progress_args": [(8, 8), "Saving the video"], "status": "Video generated"}
+    runner, service, gen, book = _executor(gen=gen, clock=lambda: now["t"])
+    notes = []
+    runner._note = notes.append
+    runner._ensure_tracker = lambda: None
+    worker = object()
+    service.start_generation = lambda: worker
+    service._queue_worker = worker
+
+    def progress(execution_id):
+        return (book.get(execution_id) or {}).get("progress")
+
+    def lines(execution_id):
+        return [note for note in notes if note.startswith(f"progress: {execution_id[:8]} ")]
+
+    for shape, wanted in (
+        ([(3, 8), "Denoising"], (3, 8, 0.375, "Denoising")),
+        (((0, 30),), (0, 30, 0.0, "")),
+        ([(9, 8)], (9, 8, 1.0, "")),
+        ([0.5, "VAE decoding"], (None, None, 0.5, "VAE decoding")),
+        ([(3, 0), "x"], (None, None, None, "x")),
+        ([(-1, 8)], (None, None, None, "")),
+        ([(True, 8)], (None, None, None, "")),
+        ([(3.0, 8.0)], (None, None, None, "")),
+        ([(3, 8, 1)], (None, None, None, "")),
+        ([1], (None, None, None, "")),
+        ([1.5], (None, None, None, "")),
+        ([float("nan")], (None, None, None, "")),
+        (["3/8", 7], (None, None, None, "")),
+        ("3/8", (None, None, None, "")),
+        ({"step": 3, "steps": 8}, (None, None, None, "")),
+        ([], (None, None, None, "")),
+        (None, (None, None, None, "")),
+    ):
+        got = execution.read_progress_args(shape)
+        r.check(f"WanGP's progress_args {shape!r} reads as {wanted!r}", got == wanted, repr(got))
+
+    a, b, c = "a" * 32, "b" * 32, "c" * 32
+    try:
+        for execution_id in (a, b):
+            _submit(runner, execution_id)
+        runner._tick()
+        r.check("a task waiting in WanGP's queue has no progress",
+                book.get(a)["state"] == protocol.EXEC_QUEUED and progress(a) is None and progress(b) is None,
+                str((book.get(a)["state"], progress(a))))
+
+        now["t"] = 20_010.0
+        gen["in_progress"] = True
+        runner._tick()
+        r.check("a task seen running has progress, and what WanGP's keys held as it started is the task "
+                "before's: no steps, no words, nought seconds",
+                book.get(a)["state"] == protocol.EXEC_RUNNING
+                and progress(a) == {"step": None, "steps": None, "fraction": None, "text": "", "elapsed": 0.0},
+                str(progress(a)))
+        r.check("while the one behind it, still waiting, has none", progress(b) is None, str(progress(b)))
+        r.check("and the journal says nothing yet: WanGP has not had its say", not lines(a), str(notes))
+
+        now["t"] = 20_014.5
+        gen["progress_args"] = [(2, 8), "Saving /home/someone/outputs/lighthouse.mp4"]
+        runner._tick()
+        r.check("WanGP's step and count, the share they make, its status line and the time run, on the record",
+                progress(a) == {"step": 2, "steps": 8, "fraction": 0.25, "text": "Saving <path>/*.mp4", "elapsed": 4.5},
+                str(progress(a)))
+        r.check("the journal says once which key WanGP wrote it in, and nothing it said",
+                lines(a) == [f"progress: {a[:8]} WanGP reports steps (progress_args)"], str(notes))
+
+        now["t"] = 20_016.0
+        gen["progress_args"] = None
+        runner._tick()
+        r.check("a value WanGP's page takes away once drawn is kept: the bar does not fall back to nothing",
+                progress(a) == {"step": 2, "steps": 8, "fraction": 0.25, "text": "Saving <path>/*.mp4", "elapsed": 6.0},
+                str(progress(a)))
+
+        now["t"] = 20_020.0
+        gen["progress_args"] = [(5, 8)]
+        gen["progress_status"] = "Denoising, second pass"
+        gen["status"] = "Generating"
+        runner._tick()
+        r.check("the status line comes from progress_status when the step says none, before status",
+                progress(a) == {"step": 5, "steps": 8, "fraction": 0.625, "text": "Denoising, second pass", "elapsed": 10.0},
+                str(progress(a)))
+        gen["progress_status"] = None
+        gen["status"] = "Decoding the latents"
+        runner._tick()
+        r.check("and from status when neither does",
+                progress(a)["text"] == "Decoding the latents" and progress(a)["step"] == 5, str(progress(a)))
+        gen["status"] = None
+
+        now["t"] = 20_022.0
+        gen["progress_args"] = [0.9, "VAE decoding"]
+        runner._tick()
+        r.check("a share with no steps is a share, and steps are not kept beside it",
+                progress(a) == {"step": None, "steps": None, "fraction": 0.9, "text": "VAE decoding", "elapsed": 12.0},
+                str(progress(a)))
+        gen["progress_args"] = [(3, 0), ""]
+        runner._tick()
+        r.check("a reading in no shape this knows changes nothing",
+                progress(a) == {"step": None, "steps": None, "fraction": 0.9, "text": "VAE decoding", "elapsed": 12.0},
+                str(progress(a)))
+
+        gen["in_progress"] = False
+        runner._tick()
+        r.check("WanGP between two tasks with ours at the head: waiting again, and no progress",
+                book.get(a)["state"] == protocol.EXEC_QUEUED and progress(a) is None, str(progress(a)))
+        gen["in_progress"] = True
+        now["t"] = 20_030.0
+        runner._tick()
+        r.check("running again, it picks up where it was, the time counted from when it first ran",
+                progress(a) == {"step": None, "steps": None, "fraction": 0.9, "text": "VAE decoding", "elapsed": 20.0},
+                str(progress(a)))
+
+        now["t"] = 20_031.0
+        gen["queue"].pop(0)
+        runner._tick()
+        r.check("a task that is over carries no progress",
+                book.get(a)["state"] == protocol.EXEC_DONE and progress(a) is None, str(progress(a)))
+        r.check("and the journal still said it once", len(lines(a)) == 1, str(notes))
+
+        # The second ran with WanGP's progress_args still holding the first's
+        # last word, and WanGP never wrote them again; it wrote its status.
+        r.check("the next task starts with no steps, though WanGP's keys still hold the last one's",
+                book.get(b)["state"] == protocol.EXEC_RUNNING and progress(b)["step"] is None
+                and progress(b)["fraction"] is None and progress(b)["text"] == "" and progress(b)["elapsed"] == 0.0,
+                str(progress(b)))
+        now["t"] = 20_040.0
+        gen["status"] = "Loading the model"
+        runner._tick()
+        r.check("and its own status line once WanGP writes one", progress(b)["text"] == "Loading the model"
+                and progress(b)["step"] is None and progress(b)["elapsed"] == 9.0, str(progress(b)))
+        r.check("which is no steps, and the journal waits for the end to say so", not lines(b), str(notes))
+        now["t"] = 20_050.0
+        gen["queue"].pop(0)
+        runner._tick()
+        r.check("a task that ran with no steps is said to have had none, with the key WanGP did write",
+                lines(b) == [f"progress: {b[:8]} WanGP reported no steps (status); elapsed time only"], str(notes))
+
+        # Ended another way: the record turned terminal while it ran.
+        _submit(runner, c)
+        runner._tick()
+        now["t"] = 20_060.0
+        book.update(c, state=protocol.EXEC_FAILED, code=protocol.EXECUTION_REFUSED, message="gone")
+        runner._tick()
+        r.check("a task whose record ended while it ran is said once too, naming no key WanGP never wrote",
+                lines(c) == [f"progress: {c[:8]} WanGP reported no steps (none of progress_args, progress_status, "
+                             "status); elapsed time only"], str(notes))
+        gen["queue"].clear()
+
+        # Cancelled while running: the cancel takes the task off the watch itself.
+        d = "d" * 32
+        _submit(runner, d)
+        runner._tick()
+        runner._abort = lambda _service: None
+        runner.cancel(d)
+        r.check("a task cancelled while it ran is said once, and carries no progress",
+                lines(d) == [f"progress: {d[:8]} WanGP reported no steps (none of progress_args, progress_status, "
+                             "status); elapsed time only"] and progress(d) is None, str(notes))
+        gen["queue"].clear()
+
+        # Stranded after it ran: nothing generating and no worker, asked again
+        # and again, then reported.
+        e = "e" * 32
+        _submit(runner, e)
+        runner._tick()
+        gen["in_progress"] = False
+        service._queue_worker = None
+        runner._retrigger = lambda _service, _execution_id: None
+        for _ in range(execution.STRANDED_RETRIES + 2):
+            now["t"] += execution.STRANDED_GRACE_SECONDS + 1.0
+            runner._tick()
+        r.check("a task stranded after it ran is said once, and carries no progress",
+                book.get(e)["state"] == protocol.EXEC_FAILED and progress(e) is None
+                and lines(e) == [f"progress: {e[:8]} WanGP reported no steps (none of progress_args, progress_status, "
+                                 "status); elapsed time only"], str((book.get(e)["state"], notes)))
+        gen["queue"].clear()
+        service._queue_worker = worker
+        gen["in_progress"] = True
+
+        # A task that never ran is never said to have had no steps.
+        f = "f" * 32
+        gen["queue"].append({"id": 0, "params": {"client_id": "user"}})
+        _submit(runner, f)
+        runner._tick()
+        runner.cancel(f)
+        r.check("a task cancelled before it ran says nothing of progress", not lines(f), str(notes))
+        gen["queue"].clear()
+
+        class Unreadable(dict):
+            """A WanGP whose progress keys raise when read: somebody else's state."""
+
+            def get(self, key, default=None):
+                if key in ("progress_args", "progress_status", "status"):
+                    raise RuntimeError("not ours to read")
+                return super().get(key, default)
+
+        g = "9" * 32
+        _submit(runner, g)
+        runner._tick()
+        before = progress(g)
+        service._state["gen"] = Unreadable(gen)
+        now["t"] += 3.0
+        try:
+            runner._tick()
+            failed = ""
+        except Exception as error:  # noqa: BLE001 - the check is that nothing escapes
+            failed = type(error).__name__
+        finally:
+            service._state["gen"] = gen
+        r.check("a pass that cannot read WanGP's progress keys is a pass with nothing new, never one that stops",
+                not failed and book.get(g)["state"] == protocol.EXEC_RUNNING
+                and progress(g) == dict(before, elapsed=before["elapsed"] + 3.0), failed or str(progress(g)))
+        gen["queue"].clear()
+
+        r.check("no journal line carries WanGP's words, a path or a file",
+                not any(word in note for note in notes
+                        for word in ("Saving", "someone", "lighthouse", "Denoising", "Loading", "VAE", "<path>")),
+                str(notes))
+
+        surface = control.ControlSurface(runner.compat, environ={}, note=lambda _text: None)
+        hello = surface.hello()
+        r.check("its hello says so, and Forge reads it",
+                hello.get("capabilities", {}).get("progress") is True
+                and protocol.normalize_control_hello(hello)["capabilities"]["progress"] is True,
+                str(hello.get("capabilities")))
+    finally:
+        gen["queue"].clear()
+
+
 def run() -> Results:
     r = Results("wangp control")
     identity_checks(r)
@@ -2061,6 +2308,7 @@ def run() -> Results:
     manifest_shape_checks(r)
     output_path_checks(r)
     many_queued_checks(r)
+    progress_checks(r)
     ledger_checks(r)
     idempotency_checks(r)
     inline_admission_checks(r)

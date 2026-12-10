@@ -301,7 +301,10 @@ class ControlSurface:
             # task is credited with the files WanGP made while it ran, not
             # with everything made since it was sent, so several of Forge's
             # tasks can wait in WanGP's queue without taking each other's.
-            "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True},
+            # And (1.22.0) ``progress``: a running task's record says how far
+            # it has got, as far as WanGP's own state says.
+            "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True,
+                             "progress": True},
             "hold": held.get("hold") or protocol.HOLD_NONE,
             **activity,
         }

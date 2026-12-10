@@ -1092,6 +1092,46 @@ loader skipped at its next look, `WANGP_VALIDATION_REFUSED` with WanGP's reason
 (`admission.refusal_reason`, from `gen["queue_errors"]`), rather than after the
 minute's grace as a task that never arrived.
 
+## Bridge 1.22.0: a running task's progress
+
+**What it is for.** Conversation+'s card for a WanGP macro (ModelSwitchRefiner's
+`mc_plus_jobs`, which asks `macros.status()` every two seconds) shows how far the video has got,
+not only that WanGP is generating.
+
+**The contract.**
+
+* The control hello carries `capabilities.progress: true`; a hello without it reads `false`
+  (`normalize_control_hello`, in both copies of the shared block).
+* A ledger record whose state is `running` carries `progress`
+  `{step, steps, fraction, text, elapsed}` (`protocol.normalize_progress`, in both copies);
+  every other record carries `None`, and so does every record of an older bridge. `step` and
+  `steps` travel together, whole, the count from 1 to 100000 and the step never past it;
+  `fraction` is in [0, 1] and is the step over the count whenever both are known; `text` is one
+  printable line of at most 120 characters; `elapsed` is seconds, from 0 to a week. A value of
+  any other shape is dropped, never guessed at.
+* The bridge's tracker (`execution.Executor._progress`, every pass, while the task is at the head
+  of a running loop) reads WanGP's shared `gen`: `progress_args` as `[(step, total), status
+  text, ...]` - a share done in [0, 1] may stand where the pair is - and a status line in
+  `progress_status`, else `status`. **These shapes are remembered from WanGP's wgp.py, not
+  checked against its source** (`compatibility.PROGRESS_KEYS`). A key still holding the very
+  value it held when the task was first seen running is the task before's last word and counts
+  for nothing until it moves; the last value read is kept when WanGP's own page takes it away
+  after drawing it; WanGP's words go through the bridge's scrub first, so no path reaches a
+  record. `elapsed` runs from the first pass that saw the task running.
+* Forge keeps the latest `progress` on the job while it is `wangp_generating` (`record_execution`)
+  and writes and reads none on a job in any other state (`outbox._save`, `_normalize`).
+* WanGP's console says once a task, with key names only, never a value:
+  `progress: <id> WanGP reports steps (progress_args)` the first time it reads steps (or
+  `... reports a share done, no steps`), or, for a task that stopped running without any,
+  `progress: <id> WanGP reported no steps (<the keys WanGP wrote while it ran, or none of
+  them>); elapsed time only`.
+
+**Where to look first if it misbehaves.** That `progress:` line. *Reported no steps (none of
+progress_args, progress_status, status)* means WanGP writes its progress somewhere else, or not
+into the shared `gen` - the remembered names are wrong for that WanGP; *no steps
+(progress_args)* means it writes them in another shape. Checked against a stand-in of WanGP's
+`gen` (`tests/test_wangp_control.py`, `progress_checks`), never against the user's WanGP.
+
 ## Bridge 1.19.0: every job of Forge's in WanGP's queue at once
 
 **What it is for.** The Clipboard hands WanGP each job the moment it is ready, the way WanGP's own
@@ -1316,8 +1356,14 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
     `ltx23`, `ltx25`. `fields` are the readiness answer's fields; with `start` among them the
     sibling offers *first frame to video* first.
   - What a macro may edit is read out of the settings: `prompt`, `size` from `resolution`,
-    and `loras` from `activated_loras` with each LoRA's first multiplier (`1.0;0.6` reads as
-    1.0, and a missing multiplier is 1).
+    and `loras` from `activated_loras` and `loras_multipliers` (`loras_of`), each
+    `{name, weight, multiplier}`. `multiplier` is that LoRA's word of the multiplier string
+    exactly as WanGP reads it - comment lines (`#...`) dropped, a `|` read as a space, a
+    missing word `"1"` - so a schedule a step (`1,0.5,0.25`), a phase (`1.0;0.6`), both
+    (`1,0.8;0.7,0.5`) or a branch (`0.5:0.9`) comes back whole. `weight` is the word's first
+    number, kept for a caller that reads only that. Since 2026-12-10, at the user's word ("the
+    macro are not supporting phases that have different values for each step. I need that");
+    until then every LoRA came back as its first number.
   - The sibling's page has WanGP save its form first (`minipaintWanGP.saveForSend`).
   - Refused in a sentence, with the readiness answer's own code, otherwise.
 - **`submit(macro, prompt, images=None, size=None, loras=None)`** makes one job.
@@ -1331,6 +1377,21 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
   - The size goes in as `resolution`, and the LoRAs as `activated_loras` and
     `loras_multipliers`, on a copy of the frozen base (`settings_for`); the base is never
     changed.
+  - Each LoRA of `loras` is `{name, multiplier}` - a word of WanGP's multiplier string: numbers
+    joined by `,` (a value a step), `;` (a phase) and `:` (a branch), no space, at most 1000
+    characters, every value from -10 to 10 - or, as before, `{name, weight}`; the multiplier
+    wins when both are given. A multiplier outside that grammar is refused (`REQUEST_INVALID`,
+    a sentence saying why), unless it is the snapshot's own word for the same LoRA in the same
+    place, which is WanGP's and is carried as it stands.
+  - LoRAs that are the snapshot's own - the same names in the same order, each word saying what
+    the snapshot's says (`1` is `1.0`; a branch only as written) - leave `activated_loras` and
+    `loras_multipliers` exactly as they were, comment lines, `|` and spelling included. The
+    sibling hands `loras=None` in that case anyway (its `wangp_loras_to_send`). Any other
+    LoRAs are written in their place: a word a LoRA, one space between (WanGP splits on single
+    spaces); the snapshot's `|` kept after its first k words when those k LoRAs are still the
+    snapshot's first k, in its order - WanGP's accelerator LoRAs - and dropped otherwise; the
+    snapshot's comment lines after, one a line (Wan2GP_lora's `#lora_off` and the like, which
+    WanGP never reads).
   - `images` is `{start, end, references}`, each a PIL image or a path. Each picture is
     staged, owned by the job, and the staged copy let go. `targets.narrow` takes out a field
     the target is not sent.
@@ -1341,10 +1402,18 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
     nothing. A caller's base needs the server executor.
   - Answers `{ok, version, job_id, state, phase}`, or `{ok: False, code, message}` with
     WanGP's own words when it would not run the job.
-- **`status(job_id)`** answers `{ok, version, found, state, phase, stage, error, generated}`.
+- **`status(job_id)`** answers `{ok, version, found, state, phase, stage, error, generated, progress}`.
   - `phase` is one of `waiting`, `running`, `done`, `failed`, `cancelled` (`PHASES`), closed
     words from the queue's many states.
   - `error` is `{code, message}` or `None`, and `generated` is a count.
+  - `progress` is how far WanGP has got while the job generates (bridge 1.22.0, below):
+    `{step, steps, fraction, text, elapsed}` - `step` and `steps` whole numbers or both `None`,
+    `fraction` in [0, 1] or `None` (the step over the count whenever both are known), `text`
+    WanGP's status line on one line of at most 120 characters (or `""`), `elapsed` the seconds
+    the task has run, one decimal. It is `None` while the job waits, once it is over, for a
+    job not found or swept, and always behind a bridge older than 1.22.0. The queue keeps the
+    bridge's last word on the job (`outbox.record_execution`), read on the executor's two-second
+    follow.
   - A job the queue has swept, two minutes after it ended, is read from the outputs ledger:
     found and done when it made a file, not found otherwise.
 - **`output_files(job_id)`** answers the files the job made, oldest first, from the outputs

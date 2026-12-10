@@ -74,6 +74,8 @@ thread shared by every open execution.
 
 from __future__ import annotations
 
+import math
+import numbers
 import os
 import threading
 import time
@@ -118,6 +120,49 @@ OUTPUT_KEYS: typing.Tuple[str, ...] = ("file_list", "files", "output_files", "ge
 #: What WanGP's console says before its own lines for a check at the press, so
 #: they are never read as a task being loaded.
 CHECK_LOG_PREFIX = "[minipaint check]"
+
+
+def _steps(value: typing.Any) -> typing.Optional[int]:
+    """A whole number WanGP could mean as a step or a count of them, else None."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        return None
+    value = int(value)
+    return value if value >= 0 else None
+
+
+def _status_line(value: typing.Any) -> str:
+    """WanGP's status words as one short line, with nothing of the user's in it."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    return " ".join(scrub.line(value, 0).split())[: protocol.PROGRESS_TEXT_MAX].strip()
+
+
+def read_progress_args(args: typing.Any) -> typing.Tuple[
+        typing.Optional[int], typing.Optional[int], typing.Optional[float], str]:
+    """WanGP's ``progress_args`` as ``(step, steps, fraction, text)``. Never raises.
+
+    The shape is remembered, not checked (``compatibility.PROGRESS_KEYS``):
+    ``[(step, total), status text, ...]``, where a share done may stand in the
+    pair's place. A pair is two whole numbers, neither negative and the total
+    above zero; a share is a number with a fraction part, in [0, 1]. Anything
+    else in that place is no steps, and anything but a string after it is no
+    text: what WanGP did not say in a shape this knows is not guessed at.
+    """
+    try:
+        if not isinstance(args, (list, tuple)) or not args:
+            return None, None, None, ""
+        head = args[0]
+        step = steps = fraction = None
+        if isinstance(head, (list, tuple)) and len(head) == 2 and _steps(head[0]) is not None and _steps(head[1]):
+            step, steps = _steps(head[0]), _steps(head[1])
+            fraction = min(step / steps, 1.0)
+        elif (isinstance(head, numbers.Real) and not isinstance(head, numbers.Integral)
+              and math.isfinite(float(head)) and 0.0 <= float(head) <= 1.0):
+            fraction = float(head)
+        return step, steps, fraction, _status_line(args[1]) if len(args) > 1 else ""
+    except Exception:
+        return None, None, None, ""
+
 
 #: The picture slots a task's settings carry, for a WanGP whose loader cannot
 #: say which settings hold paths (its own ``ATTACHMENT_KEYS``' image half).
@@ -578,7 +623,9 @@ class Executor:
         elif running:
             self._abort(service)
         with self._lock:
-            self._watched.pop(execution_id, None)
+            seen = self._watched.pop(execution_id, None)
+        if seen:
+            self._progress_unsaid(execution_id, seen)
         updated = self.ledger.update(
             execution_id,
             state=protocol.EXEC_CANCELLED,
@@ -676,6 +723,7 @@ class Executor:
         for execution_id, seen in watching.items():
             record = self.ledger.get(execution_id) if self.ledger is not None else None
             if record is None or record["state"] in protocol.EXEC_TERMINAL:
+                self._progress_unsaid(execution_id, seen)
                 with self._lock:
                     self._watched.pop(execution_id, None)
                 continue
@@ -699,12 +747,20 @@ class Executor:
                     seen["since"] = now
                     seen["before"] = listed
                     seen["started"] = running
+                    if running:
+                        # What WanGP's progress keys hold as the task starts is
+                        # the task before's last word, or nothing: see
+                        # ``_progress``, which counts none of it until it moves.
+                        seen["progress_held"] = self._progress_values(gen)
                 self.ledger.update(
                     execution_id,
                     state=protocol.EXEC_RUNNING if running else protocol.EXEC_QUEUED,
                     stage="generating" if running else "waiting in WanGP's queue",
                     position=position,
                     queue_depth=depth,
+                    # Bridge 1.22.0: how far it has got, while it runs and only
+                    # then. A task waiting in WanGP's queue has no progress.
+                    progress=self._progress(execution_id, seen, gen, now) if running else None,
                 )
                 if running or worker:
                     seen["idle_since"] = 0.0
@@ -719,6 +775,7 @@ class Executor:
                         seen["idle_since"] = now
                         seen["retries"] += 1
                         if seen["retries"] > STRANDED_RETRIES:
+                            self._progress_unsaid(execution_id, seen)
                             self.ledger.update(
                                 execution_id,
                                 state=protocol.EXEC_FAILED,
@@ -737,6 +794,7 @@ class Executor:
                 # WanGP removes a finished task, so absence after presence is
                 # completion - unless it recorded a refusal against the id,
                 # which is the one piece of correlated evidence there is.
+                self._progress_unsaid(execution_id, seen)
                 if admission.refusal_evidence(gen, execution_id):
                     self._declined(execution_id, gen)
                 else:
@@ -770,6 +828,73 @@ class Executor:
             for execution_id, seen in watching.items():
                 if execution_id in self._watched:
                     self._watched[execution_id] = seen
+
+    # -- a running task's progress (bridge 1.22.0) ---------------------------
+
+    @staticmethod
+    def _progress_values(gen: typing.Any) -> dict:
+        """What each of WanGP's progress keys holds now, as the very objects."""
+        if not isinstance(gen, dict):
+            return {}
+        return {key: gen.get(key) for key in compatibility.PROGRESS_KEYS}
+
+    def _progress(self, execution_id: str, seen: dict, gen: typing.Any, now: float) -> dict:
+        """How far the running task has got, as its ledger record carries it.
+
+        Read off WanGP's shared state once a pass (``compatibility.PROGRESS_KEYS``,
+        remembered from WanGP, never checked against its source). A key still
+        holding the very object it held when this task was first seen running
+        is the task before's last word - or nothing - and counts once it has
+        moved. What was last read is kept: WanGP's own page may take a value
+        away once it has drawn it, and the bar should not fall back to nothing
+        between two steps. ``elapsed`` runs from the first pass that saw the
+        task running (``seen["since"]``).
+
+        WanGP's console hears once, the first time WanGP reports steps (or only
+        a share), which keys it wrote: names, never a value, because a status
+        line is WanGP's words and may quote what it was given.
+        """
+        try:
+            held = seen.setdefault("progress_held", {})
+            values = {}
+            for key, value in self._progress_values(gen).items():
+                if key in held:
+                    if value is held[key]:
+                        continue
+                    del held[key]
+                values[key] = value
+            wrote = seen.setdefault("progress_keys", set())
+            wrote.update(key for key, value in values.items()
+                         if value is not None and not (isinstance(value, str) and not value.strip()))
+            step, steps, fraction, text = read_progress_args(values.get(compatibility.PROGRESS_ARGS_KEY))
+            if step is not None or fraction is not None:
+                seen["progress_last"] = (step, steps, fraction)
+                if not seen.get("progress_said"):
+                    seen["progress_said"] = True
+                    said = "steps" if steps else "a share done, no steps"
+                    keys = ", ".join(key for key in compatibility.PROGRESS_KEYS if key in wrote)
+                    self._note(f"progress: {execution_id[:8]} WanGP reports {said} ({keys})")
+            text = (text or _status_line(values.get(compatibility.PROGRESS_STATUS_KEY))
+                    or _status_line(values.get(compatibility.GEN_STATUS_KEY)))
+            if text:
+                seen["progress_text"] = text
+        except Exception:
+            # WanGP's state is somebody else's: a reading that fails is a pass
+            # with nothing new, never a tick that stops.
+            pass
+        step, steps, fraction = seen.get("progress_last") or (None, None, None)
+        return {"step": step, "steps": steps, "fraction": fraction, "text": seen.get("progress_text", ""),
+                "elapsed": max(0.0, now - float(seen.get("since") or now))}
+
+    def _progress_unsaid(self, execution_id: str, seen: dict) -> None:
+        """A task stopped running before WanGP said how far it had got: once."""
+        if not seen.get("started") or seen.get("progress_said"):
+            return
+        seen["progress_said"] = True
+        wrote = seen.get("progress_keys") or set()
+        keys = ", ".join(key for key in compatibility.PROGRESS_KEYS if key in wrote)
+        self._note(f"progress: {execution_id[:8]} WanGP reported no steps "
+                   f"({keys or 'none of ' + ', '.join(compatibility.PROGRESS_KEYS)}); elapsed time only")
 
     def _declined(self, execution_id: str, gen: typing.Any) -> None:
         """WanGP refused this task: the job fails with WanGP's own reason."""
@@ -862,5 +987,5 @@ class Executor:
 
 __all__ = [
     "MERGE_GRACE_SECONDS", "OUTPUT_KEYS", "STRANDED_GRACE_SECONDS", "STRANDED_RETRIES", "TICK_SECONDS",
-    "ExecutionError", "Executor",
+    "ExecutionError", "Executor", "read_progress_args",
 ]

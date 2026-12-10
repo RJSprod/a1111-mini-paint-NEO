@@ -16,12 +16,17 @@ taken from the conversation. It reads this module by name, as it reads
     model it chose last (:func:`_model_to_snapshot`). Answers
     ``{ok, code, message}`` and, when ok, ``target``, ``label``, ``family``, ``model``,
     ``fields``, ``snapshot`` (the frozen base, the shape a job stores), and what is
-    editable in it: ``prompt``, ``size`` and ``loras``. Refused in a sentence otherwise.
+    editable in it: ``prompt``, ``size`` and ``loras`` - each LoRA ``{name, weight,
+    multiplier}``, ``multiplier`` its word of WanGP's ``loras_multipliers`` as WanGP
+    reads it (a value a step, a phase or a branch: ``1,0.5;0.8``) and ``weight`` that
+    word's first number (:func:`loras_of`). Refused in a sentence otherwise.
 
 ``submit(macro, prompt, images=None, size=None, loras=None)``
     One server-executed job (``origin`` ``api``, never gated by the Clipboard's screens)
     at the macro's frozen settings, with the prompt, the size (``resolution``) and the
-    LoRAs (``activated_loras``, ``loras_multipliers``) put in, its pictures staged and
+    LoRAs (``activated_loras``, ``loras_multipliers``; each LoRA ``{name, multiplier}``,
+    or ``{name, weight}`` as before, :func:`settings_for` - LoRAs the same as the
+    snapshot's leave its two settings exactly as they were) put in, its pictures staged and
     owned by the job, WanGP's own check of the job asked BEFORE it is stored - the trap
     "Check before you store": storing wakes the executor, which would compose and send a
     lone job at once - and then stored with its settings frozen, so its turn composes
@@ -30,8 +35,11 @@ taken from the conversation. It reads this module by name, as it reads
     (``targets.narrow``). Answers ``{ok, job_id, state}`` or ``{ok: False, code, message}``.
 
 ``status(job_id)``
-    ``{ok, found, state, phase, stage, error, generated}``: ``phase`` is one of
-    :data:`PHASES`, closed words a page can draw; ``generated`` a count.
+    ``{ok, found, state, phase, stage, error, generated, progress}``: ``phase`` is one
+    of :data:`PHASES`, closed words a page can draw; ``generated`` a count; ``progress``
+    how far WanGP has got while the job generates - ``{step, steps, fraction, text,
+    elapsed}`` from bridge 1.22.0 (``protocol.normalize_progress``) - and None at any
+    other time, or from an older bridge.
 
 ``output_files(job_id)``
     The files the job made, as paths in WanGP's outputs folder and nowhere else, newest
@@ -47,6 +55,7 @@ codes and counts.
 
 from __future__ import annotations
 
+import math
 import pathlib
 import re
 import typing
@@ -81,12 +90,26 @@ FAMILIES = {
 #: How many LoRAs a macro may carry into a job, and how long a name may be.
 MAX_LORAS = 12
 MAX_LORA_NAME = 200
+#: How long one LoRA's multiplier may be: a value a step for every step of three
+#: phases of a long run is well inside it.
+MAX_MULTIPLIER = 1000
+#: What WanGP reads a LoRA's multiplier as when its string has no word for it.
+DEFAULT_MULTIPLIER = "1"
+#: The values a multiplier may hold, as a weight always could.
+MULTIPLIER_RANGE = (-10.0, 10.0)
 #: The sizes a job may be given, a side each.
 MIN_SIDE = 64
 MAX_SIDE = 4096
 
 _RESOLUTION = re.compile(r"^\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*$")
-_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+_DECIMAL = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+_NUMBER = re.compile(_DECIMAL)
+#: A LoRA's multiplier as WanGP writes one (Wan2GP_lora's ``multiplier_codec`` table):
+#: numbers joined by ``,`` (a value a step), ``;`` (a guidance phase) and ``:`` (WanGP's
+#: multiplier branches, carried as written) - no space, which is what separates LoRAs.
+_TOKEN = re.compile(rf"\A{_DECIMAL}(?:[,;:]{_DECIMAL})*\Z")
+#: The same without branches: a token whose values can be compared number by number.
+_PLAIN = re.compile(rf"\A{_DECIMAL}(?:[,;]{_DECIMAL})*\Z")
 
 
 def _journal(message: str) -> None:
@@ -117,24 +140,61 @@ def size_of(settings: typing.Mapping[str, typing.Any]) -> typing.Optional[dict]:
     return {"width": width, "height": height}
 
 
-def loras_of(settings: typing.Mapping[str, typing.Any]) -> typing.List[dict]:
-    """The LoRAs WanGP's settings activate, each with its first multiplier.
+def multiplier_tokens(value: typing.Any) -> typing.Tuple[typing.List[str], int, typing.List[str]]:
+    """WanGP's ``loras_multipliers`` as ``(tokens, bar, comments)``, read as WanGP reads it.
 
-    WanGP keeps them as a list of file names and one string of multipliers, a word
-    each, where a word may hold a value per phase (``1.0;0.6``); the first is the
-    one a macro edits, and a missing one is 1.
+    Lines whose first character that is not a space is ``#`` are comments, which WanGP
+    drops before it reads a single word, and are handed back one a line, unindented;
+    the other lines are one run of words, a word a LoRA in ``activated_loras``' order.
+    A single ``|`` is WanGP's boundary after its accelerator LoRAs: read as a space, and
+    ``bar`` says how many words stood before it (-1 for none). The rules are WanGP's
+    ``preparse_loras_multipliers`` as Wan2GP_lora's ``multiplier_codec`` mirrors them.
+    Anything but a string is no words at all, which WanGP reads as 1 for every LoRA.
+    """
+    comments: typing.List[str] = []
+    kept: typing.List[str] = []
+    for line in (value if isinstance(value, str) else "").replace("\r", "").split("\n"):
+        line = line.strip()
+        if line.startswith("#"):
+            comments.append(line)
+        elif line:
+            kept.append(line)
+    flat = " ".join(kept)
+    bar = flat.find("|")
+    if bar < 0:
+        return flat.split(), -1, comments
+    left = flat[:bar].split()
+    return left + flat[bar + 1:].replace("|", " ").split(), len(left), comments
+
+
+def _first_number(token: str) -> float:
+    """A multiplier's first number - the weight an older caller reads - else 1."""
+    found = _NUMBER.search(token or "")
+    number = float(found.group(0)) if found else 1.0
+    return number if math.isfinite(number) else 1.0
+
+
+def loras_of(settings: typing.Mapping[str, typing.Any]) -> typing.List[dict]:
+    """The LoRAs WanGP's settings activate: ``{name, weight, multiplier}`` each.
+
+    WanGP keeps them as a list of file names and one string of multipliers, a word a
+    LoRA by position. ``multiplier`` is that LoRA's word exactly as WanGP reads it
+    (:func:`multiplier_tokens`): a value a step (``1,0.5,0.25``), a phase
+    (``1.0;0.6``), both (``1,0.8;0.7,0.5``) or WanGP's branches (``0.5:0.9``), and
+    ``"1"`` where the string has no word for it, as WanGP reads a missing one.
+    ``weight`` is the word's first number, kept for callers that read only that.
     """
     names = (settings or {}).get("activated_loras")
-    names = [str(item) for item in names if isinstance(item, str) and item] if isinstance(names, (list, tuple)) else []
-    words = str((settings or {}).get("loras_multipliers") or "").split()
+    names = list(names) if isinstance(names, (list, tuple)) else []
+    words = multiplier_tokens((settings or {}).get("loras_multipliers"))[0]
     found = []
-    for index, name in enumerate(names[:MAX_LORAS]):
-        weight = 1.0
-        if index < len(words):
-            number = _NUMBER.search(words[index])
-            if number:
-                weight = float(number.group(0))
-        found.append({"name": name[:MAX_LORA_NAME], "weight": weight})
+    for index, name in enumerate(names):
+        if len(found) >= MAX_LORAS:
+            break
+        if not isinstance(name, str) or not name:
+            continue
+        word = words[index] if index < len(words) else DEFAULT_MULTIPLIER
+        found.append({"name": name[:MAX_LORA_NAME], "weight": _first_number(word), "multiplier": word})
     return found
 
 
@@ -216,25 +276,82 @@ def snapshot(model: typing.Any = None) -> dict:
 # ------------------------------------------------------------------ submit --
 
 
-def _clean_loras(loras: typing.Any) -> typing.Optional[typing.List[dict]]:
+def _same_token(one: str, other: str) -> bool:
+    """Whether two multipliers say the same to WanGP: the same words, or - with no
+    branch in either - the same numbers in the same places (``1`` and ``1.0``)."""
+    if one == other:
+        return True
+    if not (_PLAIN.match(one or "") and _PLAIN.match(other or "")):
+        return False
+    return ([[float(value) for value in phase.split(",")] for phase in one.split(";")]
+            == [[float(value) for value in phase.split(",")] for phase in other.split(";")])
+
+
+def _token_of(item: typing.Mapping[str, typing.Any]) -> str:
+    """The multiplier one LoRA of a job is written with: its own, else its weight."""
+    multiplier = item.get("multiplier")
+    return multiplier if isinstance(multiplier, str) and multiplier else f"{float(item.get('weight', 1.0)):g}"
+
+
+def _clean_multiplier(raw: typing.Any) -> str:
+    """One LoRA's multiplier as a caller wrote it, held to WanGP's grammar, or refused."""
+    if not isinstance(raw, str):
+        raise IntegrationError(errors.REQUEST_INVALID, "a LoRA's multiplier is text, as WanGP writes it")
+    token = raw.strip()
+    if not token:
+        raise IntegrationError(errors.REQUEST_INVALID, "a LoRA's multiplier is empty")
+    if len(token) > MAX_MULTIPLIER:
+        raise IntegrationError(errors.REQUEST_INVALID, f"a LoRA's multiplier is at most {MAX_MULTIPLIER} characters")
+    if not _TOKEN.match(token):
+        raise IntegrationError(errors.REQUEST_INVALID,
+                               "a LoRA's multiplier is numbers joined by , (a value a step), ; (a phase) "
+                               "or : (a branch), with no spaces, as WanGP writes it")
+    low, high = MULTIPLIER_RANGE
+    if not all(low <= float(value) <= high for value in _NUMBER.findall(token)):
+        raise IntegrationError(errors.REQUEST_INVALID,
+                               f"a LoRA's multiplier holds values between {low:g} and {high:g}")
+    return token
+
+
+def _clean_loras(loras: typing.Any,
+                 known: typing.Sequence[typing.Mapping[str, typing.Any]] = ()) -> typing.Optional[typing.List[dict]]:
+    """The job's LoRAs, ``{name, weight, multiplier}`` each, or refused in a sentence.
+
+    A LoRA names its ``multiplier`` - a word of ``loras_multipliers`` as WanGP writes it
+    - or, as before, a ``weight``; the multiplier wins when both are given. ``known`` is
+    the snapshot's own (:func:`loras_of`): a LoRA in the same place, of the same name,
+    with the same multiplier, is WanGP's word and is carried as it stands, whatever it
+    holds; any other multiplier is held to WanGP's grammar first.
+    """
     if loras is None:
         return None
     if not isinstance(loras, (list, tuple)):
         raise IntegrationError(errors.REQUEST_INVALID, "loras is a list")
+    known = list(known or ())
     kept = []
-    for item in list(loras)[:MAX_LORAS]:
+    for index, item in enumerate(list(loras)[:MAX_LORAS]):
         if not isinstance(item, dict):
             raise IntegrationError(errors.REQUEST_INVALID, "a LoRA is an object")
         name = str(item.get("name") or "").strip()
         if not name or len(name) > MAX_LORA_NAME or "\n" in name:
             raise IntegrationError(errors.REQUEST_INVALID, "a LoRA needs a name")
+        if item.get("multiplier") is not None:
+            held = known[index] if index < len(known) else {}
+            given = item["multiplier"]
+            if (isinstance(given, str) and held.get("name") == name
+                    and isinstance(held.get("multiplier"), str) and given.strip() == held["multiplier"]):
+                token = held["multiplier"]
+            else:
+                token = _clean_multiplier(given)
+            kept.append({"name": name, "weight": _first_number(token), "multiplier": token})
+            continue
         try:
             weight = float(item.get("weight", 1.0))
         except (TypeError, ValueError):
             raise IntegrationError(errors.REQUEST_INVALID, "a LoRA's weight is a number")
         if not -10.0 <= weight <= 10.0:
             raise IntegrationError(errors.REQUEST_INVALID, "a LoRA's weight is between -10 and 10")
-        kept.append({"name": name, "weight": weight})
+        kept.append({"name": name, "weight": weight, "multiplier": f"{weight:g}"})
     return kept
 
 
@@ -252,15 +369,49 @@ def _clean_size(size: typing.Any) -> typing.Optional[dict]:
     return {"width": width, "height": height}
 
 
+def _multipliers_for(base: typing.Mapping[str, typing.Any], loras: typing.Sequence[typing.Mapping[str, typing.Any]]) -> str:
+    """``loras_multipliers`` for these LoRAs, written as WanGP and Wan2GP_lora write it.
+
+    A word a LoRA, one space between (WanGP splits on single spaces). The base's ``|``
+    stays after the first k words when it stood there and the first k LoRAs are the
+    base's own, in its order - WanGP's accelerator LoRAs, which it manages - and goes
+    otherwise, since it would mark LoRAs that are no longer those. The base's comment
+    lines (Wan2GP_lora's ``#lora_off`` and the like, which WanGP drops) follow, one a
+    line, as they were.
+    """
+    tokens = [_token_of(item) for item in loras]
+    _words, bar, comments = multiplier_tokens(base.get("loras_multipliers"))
+    before = base.get("activated_loras")
+    before = list(before) if isinstance(before, (list, tuple)) else []
+    line = " ".join(tokens)
+    if tokens and 0 <= bar <= len(tokens) and [item["name"] for item in loras[:bar]] == before[:bar]:
+        line = " ".join(tokens[:bar]) + "|" + " ".join(tokens[bar:])
+    return "\n".join(([line] if line else []) + comments)
+
+
 def settings_for(base: typing.Mapping[str, typing.Any], size: typing.Optional[dict] = None,
                  loras: typing.Optional[typing.List[dict]] = None) -> dict:
-    """The macro's settings with its size and LoRAs put in; the base untouched."""
+    """The macro's settings with its size and LoRAs put in; the base untouched.
+
+    LoRAs that are the base's own - the same names in the same order, each multiplier
+    saying what the base's says (:func:`_same_token`) - leave ``activated_loras`` and
+    ``loras_multipliers`` exactly as they were, comments, ``|`` and spelling included:
+    a schedule a step or a phase, a branch, a LoRA switched off in Wan2GP_lora's
+    panel. Any other LoRAs are written in their place (:func:`_multipliers_for`).
+    """
     settings = dict(base or {})
     if size is not None:
         settings["resolution"] = f"{size['width']}x{size['height']}"
     if loras is not None:
-        settings["activated_loras"] = [item["name"] for item in loras]
-        settings["loras_multipliers"] = " ".join(f"{item['weight']:g}" for item in loras)
+        held = loras_of(settings)
+        same = len(held) == len(loras) and all(
+            item["name"] == were["name"] and _same_token(_token_of(item), were["multiplier"])
+            for item, were in zip(loras, held))
+        if not same:
+            # Written from the base's own two settings, so read before either moves.
+            multipliers = _multipliers_for(settings, loras)
+            settings["activated_loras"] = [item["name"] for item in loras]
+            settings["loras_multipliers"] = multipliers
     return settings
 
 
@@ -339,7 +490,7 @@ def submit(macro: typing.Mapping[str, typing.Any], prompt: str, images: typing.A
         if not isinstance(prompt, str) or not prompt.strip():
             raise IntegrationError(errors.REQUEST_INVALID, "a job needs a prompt")
         cleaned_size = _clean_size(size)
-        cleaned_loras = _clean_loras(loras)
+        cleaned_loras = _clean_loras(loras, loras_of(frozen["settings"]))
         frozen["settings"] = settings_for(frozen["settings"], cleaned_size, cleaned_loras)
         request: typing.Dict[str, typing.Any] = {"prompt": prompt}
         staged, tokens = _staged(images)
@@ -392,10 +543,11 @@ def status(job_id: typing.Any) -> dict:
         made = output_files(job_id)
         if made:
             return {"ok": True, "version": VERSION, "found": True, "state": outbox.COMPLETED,
-                    "phase": PHASE_DONE, "stage": "", "error": None, "generated": len(made)}
+                    "phase": PHASE_DONE, "stage": "", "error": None, "generated": len(made), "progress": None}
         return {"ok": True, "version": VERSION, "found": False, "state": "", "phase": "",
-                "stage": "", "error": None, "generated": 0}
+                "stage": "", "error": None, "generated": 0, "progress": None}
     error = job.get("error") or None
+    progress = job.get("progress")
     return {
         "ok": True,
         "version": VERSION,
@@ -405,6 +557,9 @@ def status(job_id: typing.Any) -> dict:
         "stage": str(job.get("stage") or "")[:200],
         "error": {"code": str(error.get("code") or ""), "message": str(error.get("message") or "")[:300]} if error else None,
         "generated": int(job.get("generated_count") or 0),
+        # How far WanGP has got (bridge 1.22.0): the queue keeps the bridge's last
+        # word on the job only while it generates (``outbox.record_execution``).
+        "progress": dict(progress) if isinstance(progress, dict) else None,
     }
 
 

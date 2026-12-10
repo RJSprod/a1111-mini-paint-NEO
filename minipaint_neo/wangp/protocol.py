@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import typing
 import unicodedata
@@ -1274,6 +1275,71 @@ def normalize_execution_request(raw: typing.Any) -> typing.Tuple[dict, str]:
     return request, ""
 
 
+#: Bridge 1.22.0: how far WanGP has got with the task it is running, read off
+#: WanGP's shared state by the bridge - the step it is on and how many there
+#: are (both or neither: a step with no count draws no bar), the share done,
+#: WanGP's own status line, and how long the task has been running. Any of it
+#: may be missing, because WanGP says what it says: a task WanGP reports no
+#: steps for still has an elapsed time. These keys and no others travel, and
+#: only on a record that says ``running``; any other record carries None.
+PROGRESS_KEYS = ("step", "steps", "fraction", "text", "elapsed")
+PROGRESS_STEPS_MAX = 100_000
+PROGRESS_TEXT_MAX = 120
+#: A week. A task said to have run longer is a clock that jumped, not a run.
+PROGRESS_ELAPSED_MAX = 7 * 24 * 3600.0
+
+
+def _finite(value: typing.Any) -> typing.Optional[float]:
+    """A real number that is one - never a bool, NaN or an infinity - else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _count(value: typing.Any) -> typing.Optional[int]:
+    """A whole number of steps WanGP could mean, else None. Never a bool."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value <= PROGRESS_STEPS_MAX else None
+
+
+def normalize_progress(raw: typing.Any) -> typing.Optional[dict]:
+    """A running task's progress as Forge will read it, or None for none.
+
+    ``step`` and ``steps`` travel together, the count at least one and the
+    step never past it; ``fraction`` is the share done in [0, 1], and the
+    step over the count whenever both are known, so the two can never
+    disagree; ``text`` is one printable line; ``elapsed`` is seconds, never
+    negative. A value that is not one of these is dropped rather than
+    guessed at, and a value that is not a dict is no progress at all.
+    """
+    if not isinstance(raw, dict):
+        return None
+    step, steps = _count(raw.get("step")), _count(raw.get("steps"))
+    if step is None or not steps:
+        step = steps = None
+    else:
+        step = min(step, steps)
+    if steps:
+        fraction: typing.Optional[float] = round(step / steps, 4)
+    else:
+        fraction = _finite(raw.get("fraction"))
+        fraction = None if fraction is None else round(min(max(fraction, 0.0), 1.0), 4)
+    text = raw.get("text")
+    if isinstance(text, str):
+        text = "".join(character for character in text if character.isprintable() or character.isspace())
+        text = " ".join(text.split())[:PROGRESS_TEXT_MAX].strip()
+    else:
+        text = ""
+    elapsed = _finite(raw.get("elapsed"))
+    elapsed = 0.0 if elapsed is None else round(min(max(elapsed, 0.0), PROGRESS_ELAPSED_MAX), 1)
+    return {"step": step, "steps": steps, "fraction": fraction, "text": text, "elapsed": elapsed}
+
+
 def normalize_execution_record(raw: typing.Any) -> dict:
     """One ledger record, as Forge will read it.
 
@@ -1307,6 +1373,11 @@ def normalize_execution_record(raw: typing.Any) -> dict:
         # instance is not the child now running is a record about a process
         # that is gone, which is the whole of the restart reconciliation.
         "instance": str(raw.get("instance") or "")[:64],
+        # Bridge 1.22.0: how far the running task has got (``normalize_progress``).
+        # None on every record that is not running - a task that waits has no
+        # progress, and one that is over has none left to report - and from an
+        # older bridge, which never sends it.
+        "progress": normalize_progress(raw.get("progress")) if state == EXEC_RUNNING else None,
     }
 
 
@@ -1363,10 +1434,14 @@ def normalize_control_hello(raw: typing.Any) -> dict:
         # every job of its own in WanGP's queue at once; an older bridge
         # credits everything made since the task was sent, and Forge hands it
         # one job at a time.
+        # Bridge 1.22.0: ``capabilities.progress`` - a running task's record
+        # carries ``progress`` (``normalize_progress``); an older bridge sends
+        # none, and every record of its reads None.
         "capabilities": {"hold": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("hold") is True,
                          "model": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("model") is True,
                          "validate": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("validate") is True,
-                         "queue_many": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("queue_many") is True},
+                         "queue_many": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("queue_many") is True,
+                         "progress": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("progress") is True},
         **_activity(raw),
         "hold": raw.get("hold") if raw.get("hold") in HOLD_STATES else "",
     }

@@ -847,8 +847,16 @@ all five functions:
   is asked before it is stored (*Check before you store*), through `outbox.submit`'s
   `settings`, the one way a caller's own base goes in, and only for the server executor.
   Those settings are taken as given: the sibling writes into them, by WanGP's keys, what a
-  call changed at the user's asking, and draws a macro's settings from them.
-- `status()`, in closed `phase` words;
+  call changed at the user's asking, and draws a macro's settings from them. Its `loras`
+  (since 2026-12-10) are `{name, multiplier}`, each LoRA's word of WanGP's
+  `loras_multipliers` - a value a step, a phase, both, or a `:` branch - as `snapshot`
+  reads them back (`loras_of`), and `loras=None` leaves the snapshot's two LoRA settings
+  byte for byte, which is what the sibling hands while a macro's LoRAs are the snapshot's
+  own; `[]` is no LoRAs. Until then a schedule ran as its first number: "the macro are not
+  supporting phases that have different values for each step";
+- `status()`, in closed `phase` words, with `progress` `{step, steps, fraction, text,
+  elapsed}` while WanGP generates the job (bridge 1.22.0) and `None` otherwise, which the
+  sibling's card draws;
 - `output_files()`, from the outputs ledger (`outputs.paths_for_job`): only files inside
   WanGP's outputs folder, no link;
 - `cancel()`, the queue's own.
@@ -1027,4 +1035,8 @@ refusal, and the sibling's card shows the sentence. If a snapshot is refused,
 means neither the sibling's page nor WanGP named one, and a line before it says why WanGP
 did not. If a macro's video is made but never
 shown, look next at whether `outputs.folder()` is where WanGP writes: a file outside it is
-never answered.
+never answered. Bridge 1.22.0's progress for a running task (`status()`'s `progress`) was read
+from WanGP's shared state as its keys were remembered (`progress_args`, `progress_status`,
+`status`), never checked against WanGP's source: if no bar appears, WanGP's console's
+`progress:` line for the task - which says once whether WanGP reported steps, and in which
+keys - is the first thing to look at.

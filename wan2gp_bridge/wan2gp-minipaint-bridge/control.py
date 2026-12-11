@@ -68,11 +68,12 @@ import typing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
-    from . import compatibility, compose, execution, hold, ledger, model_check, protocol
+    from . import compatibility, compose, execution, handoff, hold, ledger, model_check, protocol
 except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import compatibility  # type: ignore[no-redef]
     import compose  # type: ignore[no-redef]
     import execution  # type: ignore[no-redef]
+    import handoff  # type: ignore[no-redef]
     import hold  # type: ignore[no-redef]
     import ledger  # type: ignore[no-redef]
     import model_check  # type: ignore[no-redef]
@@ -303,8 +304,11 @@ class ControlSurface:
             # tasks can wait in WanGP's queue without taking each other's.
             # And (1.22.0) ``progress``: a running task's record says how far
             # it has got, as far as WanGP's own state says.
+            # And (1.23.0) ``settings_file``: a compose may name a file whose own
+            # settings are the base (``settings_ref``), for ModelSwitchRefiner's
+            # ``@object.info``.
             "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True,
-                             "progress": True},
+                             "progress": True, "settings_file": True},
             "hold": held.get("hold") or protocol.HOLD_NONE,
             **activity,
         }
@@ -361,6 +365,15 @@ class ControlSurface:
             return 400, {"ok": False, "code": code, "message": "the compose request did not normalise"}
         if self.composer is None:
             return 409, {"ok": False, "code": protocol.COMPOSE_UNAVAILABLE, "message": "the control surface is not started"}
+        if request["settings_ref"]:
+            # Bridge 1.23.0: a file's own settings, the file named by a reference
+            # Forge wrote and proved here again before WanGP's reader opens it.
+            try:
+                target = handoff.resolve_reference(request["settings_ref"], self.environ)
+            except compatibility.BridgeError as error:
+                # Its code alone: a BridgeError's detail stays in this process.
+                return 409, {"ok": False, "code": error.code, "message": "the file the reference names could not be read"}
+            return 200, self.composer.compose_file(target)
         return 200, self.composer.compose(request["model_type"], request["session_hash"], request["inherit"])
 
     def _submit(self, payload: typing.Any) -> typing.Tuple[int, dict]:

@@ -1092,7 +1092,12 @@ BASE_FACTORY = "factory_defaults"
 #: reader of the queue can tell "the settings you were looking at" from "the
 #: settings WanGP had lying around".
 BASE_FLUSHED = "flushed_form"
-BASE_SOURCES = (BASE_RECORDED, BASE_FLUSHED, BASE_SESSION, BASE_FACTORY)
+#: Bridge 1.23.0: the settings a file WanGP made carries - a video or a picture of
+#: the user's, read by WanGP's own ``get_settings_from_file`` over that model's saved
+#: defaults - for ModelSwitchRefiner's ``@object.info`` (``macros.snapshot_of_file``).
+#: Asked for by a reference handoff (``settings_ref``), never a path.
+BASE_FILE = "settings_file"
+BASE_SOURCES = (BASE_RECORDED, BASE_FLUSHED, BASE_SESSION, BASE_FACTORY, BASE_FILE)
 
 #: Flushing: how a page hands its live, uncommitted settings to a job that
 #: will run with no page at all.
@@ -1173,6 +1178,11 @@ def normalize_compose_request(raw: typing.Any) -> typing.Tuple[dict, str]:
     session = raw.get("session_hash")
     if session is not None and not isinstance(session, str):
         return {}, QUEUE_CODE_REQUEST_INVALID
+    # Bridge 1.23.0: ``settings_ref``, a reference handoff naming a file whose
+    # own settings are the base (BASE_FILE). An id, never a path.
+    reference = raw.get("settings_ref")
+    if reference not in (None, "") and not valid_handoff_id(reference):
+        return {}, QUEUE_CODE_REQUEST_INVALID
     # ``inherit`` absent means yes, because every caller that predates the
     # setting expects the recorded form. A caller that wants WanGP's own
     # defaults says so explicitly.
@@ -1180,6 +1190,7 @@ def normalize_compose_request(raw: typing.Any) -> typing.Tuple[dict, str]:
         "model_type": str(model_type or "")[:200],
         "session_hash": str(session or "")[:200],
         "inherit": raw.get("inherit") is not False,
+        "settings_ref": str(reference or ""),
     }, ""
 
 
@@ -1428,11 +1439,15 @@ def normalize_control_hello(raw: typing.Any) -> dict:
         # Bridge 1.22.0: ``capabilities.progress`` - a running task's record
         # carries ``progress`` (``normalize_progress``); an older bridge sends
         # none, and every record of its reads None.
+        # Bridge 1.23.0: ``capabilities.settings_file`` - a compose may name a
+        # file whose own settings are the base (``settings_ref``, BASE_FILE).
         "capabilities": {"hold": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("hold") is True,
                          "model": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("model") is True,
                          "validate": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("validate") is True,
                          "queue_many": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("queue_many") is True,
-                         "progress": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("progress") is True},
+                         "progress": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("progress") is True,
+                         "settings_file": isinstance(raw.get("capabilities"), dict)
+                         and raw["capabilities"].get("settings_file") is True},
         **_activity(raw),
         "hold": raw.get("hold") if raw.get("hold") in HOLD_STATES else "",
     }
@@ -1452,9 +1467,19 @@ def normalize_compose_answer(raw: typing.Any) -> dict:
         "wan2gp_version": str(raw.get("wan2gp_version") or "")[:40],
         "residency_key": str(raw.get("residency_key") or "")[:200],
         "model": model_block(raw.get("model")),
+        # Bridge 1.23.0: a file's LoRAs this WanGP's folder for the model does not
+        # hold (BASE_FILE), by name; none for every other base.
+        "missing_loras": [str(name)[:MAX_MISSING_LORA_NAME] for name in raw.get("missing_loras")
+                          if isinstance(name, str) and name][:MAX_MISSING_LORAS]
+        if isinstance(raw.get("missing_loras"), list) else [],
         "code": "" if ok else _code_or(raw.get("code"), COMPOSE_UNAVAILABLE),
         "message": str(raw.get("message") or "")[:200],
     }
+
+
+#: How many missing LoRAs a compose answer names, and how long a name may be.
+MAX_MISSING_LORAS = 32
+MAX_MISSING_LORA_NAME = 200
 
 
 # -- the card lease: holding WanGP between tasks (bridge 1.12.0) -------------

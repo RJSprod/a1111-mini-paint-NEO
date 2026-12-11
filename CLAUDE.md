@@ -861,6 +861,17 @@ all five functions:
   WanGP's outputs folder, no link;
 - `cancel()`, the queue's own.
 
+A sixth since 2026-12-11, read by name apart from the five (that extension says in a
+sentence to update this one where it is missing): **`snapshot_of_file(path)`**, a snapshot's
+answer, key for key, of the settings a video or picture WanGP made carries, for that
+extension's `@object.info` - a file of the user's objects folder made a macro for one
+conversation. The bridge is handed a reference note to the file, never the path, and
+(bridge 1.23.0, `capabilities.settings_file`) reads it with WanGP's own
+`get_settings_from_file` over the file's model's defaults (`compose.Composer.compose_file`,
+source `settings_file`); a LoRA the file was made with that the model's folder lacks is
+refused with `SETTINGS_LORA_MISSING`, at the user's word ("If a macro from an object tries
+to recall a LoRa or a model checkpoint that doesn't exist, I should get an error").
+
 `family` is that extension's word for the target: `minimax_h3` for FL2VA and Ref2VA,
 `ltx23`, `ltx25`. Renaming the module, a function, a key of an answer or a family's word
 leaves every WanGP macro refused, or its video unshown, with nothing said here.
@@ -1039,4 +1050,9 @@ never answered. Bridge 1.22.0's progress for a running task (`status()`'s `progr
 from WanGP's shared state as its keys were remembered (`progress_args`, `progress_status`,
 `status`), never checked against WanGP's source: if no bar appears, WanGP's console's
 `progress:` line for the task - which says once whether WanGP reported steps, and in which
-keys - is the first thing to look at.
+keys - is the first thing to look at. Bridge 1.23.0's file settings (`snapshot_of_file`,
+2026-12-11) were read against Wan2GP's main and run only against a stand-in of its reader:
+if `@object.info` on a WanGP video says the file holds no settings or names the wrong model,
+WanGP's console's `compose from a file:` line (or its absence) and the journal's `macros:
+snapshot of a file` line are the first things to look at, then whether the hello said
+`settings_file` (a bridge to reinstall).

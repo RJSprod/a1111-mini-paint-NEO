@@ -1422,6 +1422,34 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
   With no outputs folder, nothing is answered.
 - **`cancel(job_id)`** is the queue's own cancel. A job WanGP has begun runs on: WanGP's queue
   is the user's too.
+- **`snapshot_of_file(path)`** (since 2026-12-11, bridge 1.23.0) answers what `snapshot()`
+  answers, key for key, for the settings a video or picture WanGP made carries. It is for the
+  sibling's `@object.info` (its `mc_plus_objects`): a file of the user's objects folder named
+  in a conversation becomes a macro for that conversation alone, "My goal is not to recreate
+  the exact image or video, but to get something like it". The sibling reads it by name, apart
+  from the five above, and says in a sentence to update this extension where it is missing.
+  - `path` is an absolute path to a file the sibling has already found in its folder; one that
+    is not there, or is named some other way, is refused (`REQUEST_INVALID`) before WanGP is
+    asked, and so is a kind WanGP reads no settings from (`OUTPUT_NO_SETTINGS`;
+    `protocol.SETTINGS_FILE_SUFFIXES`).
+  - WanGP is asked fresh whether its bridge reads a file's settings (`control.hello()`,
+    `capabilities.settings_file`); a WanGP not answering is `CONTROL_UNAVAILABLE`, a bridge
+    older than 1.23.0 `BRIDGE_COMPONENT_INCOMPATIBLE`, with *reinstall it from the WanGP tab*.
+  - The bridge is handed a reference note to the file (`handoff.write_reference`, as View
+    Outputs' Send to WanGP hands one), never the path, through `control.compose(settings_ref=)`,
+    and the note is removed again whatever the answer (`handoff.discard`).
+  - The bridge reads the file with WanGP's own reader over the file's model's saved defaults
+    (`compose.Composer.compose_file`, source `settings_file`). A file with no settings, made
+    with a model this WanGP does not have, or gone since, is refused in a sentence.
+  - The file's model must pass the Clipboard's readiness, fresh, as a snapshot's does.
+  - Every LoRA the file was made with must be in the model's folder: the bridge names those
+    that are not (`missing_loras`), and the snapshot is refused with
+    `SETTINGS_LORA_MISSING` and a sentence naming them, at the user's word ("If a macro from
+    an object tries to recall a LoRa or a model checkpoint that doesn't exist, I should get an
+    error"). A LoRA WanGP knows where to fetch is not missing: WanGP downloads it when the job
+    runs.
+  - The journal hears `macros: snapshot of a file...` lines with the model type and a count,
+    never the file's name, its folder, its prompt or a LoRA's name.
 
 The journal hears `macros:` lines with model types, job ids and codes, never a prompt, a path
 or a picture. `tests/test_wangp_macros.py` holds the five, and the sibling's

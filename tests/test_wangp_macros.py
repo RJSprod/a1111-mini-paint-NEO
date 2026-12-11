@@ -20,6 +20,8 @@ from harness import Results, setup_path
 setup_path()
 
 import io  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
 import pathlib  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
@@ -29,7 +31,8 @@ from PIL import Image  # noqa: E402
 from minipaint_neo import interop  # noqa: E402
 from minipaint_neo.clipboard import config, executor, job_inputs, outbox, outputs, targets  # noqa: E402
 from minipaint_neo.clipboard import store as clipboard_store  # noqa: E402
-from minipaint_neo.wangp import control, errors, macros, protocol  # noqa: E402
+from minipaint_neo.wangp import control, errors, handoff, macros, protocol  # noqa: E402
+from minipaint_neo.wangp import config as wangp_config  # noqa: E402
 from minipaint_neo.wangp.errors import IntegrationError  # noqa: E402
 
 PROMPT = "a lighthouse in fog, slow push in, gulls calling"
@@ -105,6 +108,54 @@ class WanGP(Child):
 
     def composed_for(self):
         return [payload.get("model_type") for operation, payload in self.asked if operation == protocol.CONTROL_COMPOSE]
+
+
+#: What WanGP's reader gives for a video WanGP made, over the model's defaults.
+FILE_SETTINGS = {
+    "prompt": "a harbour at dusk, gulls overhead",
+    "resolution": "832x480",
+    "activated_loras": ["motion.safetensors"],
+    "loras_multipliers": "1.0,0.8,0.6",
+    "num_inference_steps": 8,
+    "video_length": 97,
+}
+
+
+class Reader(WanGP):
+    """A WanGP whose bridge reads a file's settings (bridge 1.23.0): its hello says
+    ``settings_file``, and a compose that names a reference answers what the file
+    carries - looking, at that moment, at the note the reference names, as the bridge's
+    ``handoff.resolve_reference`` does - or the bridge's refusal of it."""
+
+    def __init__(self, settings_file=True, refusal="", missing=(), **kwargs):
+        super().__init__(**kwargs)
+        self.settings_file, self.refusal, self.missing = settings_file, refusal, list(missing)
+        self.notes = []
+
+    def __call__(self, operation, payload):
+        if operation == protocol.CONTROL_HELLO and self.hello_status == 200:
+            self.asked.append((operation, payload))
+            return 200, {"ok": True, "can_execute": True, "can_compose": True, "service": True,
+                         "model_type": self.last_model,
+                         "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True,
+                                          "settings_file": self.settings_file}}
+        if operation == protocol.CONTROL_COMPOSE and payload.get("settings_ref"):
+            self.asked.append((operation, payload))
+            note = handoff.handoff_root() / (payload["settings_ref"] + protocol.HANDOFF_REFERENCE_SUFFIX)
+            try:
+                self.notes.append(json.loads(note.read_text(encoding="utf-8")).get("path"))
+            except (OSError, ValueError):
+                self.notes.append(None)
+            if self.refusal:
+                return 409, {"ok": False, "code": self.refusal, "message": "the file the reference names could not be read"}
+            return 200, {"ok": True, "settings": dict(FILE_SETTINGS), "source": protocol.BASE_FILE,
+                         "model_type": GGUF, "wan2gp_version": "v19", "residency_key": "k",
+                         "model": dict(LTX, type=GGUF), "missing_loras": list(self.missing)}
+        return super().__call__(operation, payload)
+
+    def references(self):
+        return [payload.get("settings_ref") for operation, payload in self.asked
+                if operation == protocol.CONTROL_COMPOSE and payload.get("settings_ref")]
 
 
 def ready(model=None, fresh=False):
@@ -743,6 +794,170 @@ def progress_checks(r: Results, scratch) -> None:
     r.check("nor a job the queue has swept", swept["found"] and swept["progress"] is None, str(swept))
 
 
+def file_checks(r: Results, scratch) -> None:
+    """Bridge 1.23.0: the settings a video or picture WanGP made carries, as a macro keeps them.
+
+    ModelSwitchRefiner's ``@object.info`` names a file of the user's objects folder; this
+    side hands the bridge a reference to it - never the path - and keeps what WanGP reads
+    from it as :func:`macros.snapshot` keeps a page's. Every refusal is a sentence, and
+    (2026-12-11: "If a macro from an object tries to recall a LoRa or a model checkpoint
+    that doesn't exist, I should get an error") a LoRA this WanGP does not hold is one.
+    """
+    setup(scratch)
+    # The handoff folder WanGP is handed references in: this check's own, empty.
+    wangp_config.use_config_dir(pathlib.Path(scratch) / "wangp")
+    folder = pathlib.Path(scratch) / "objects"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = folder / "harbour at dusk.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    text = folder / "harbour notes.txt"
+    text.write_text("a note", encoding="utf-8")
+    keys = sorted(macro())
+    asked = []
+
+    def watched(model=None, fresh=False):
+        asked.append((dict(model or {}), fresh))
+        return ready(model, fresh)
+
+    def leftovers():
+        return sorted(path.name for path in handoff.handoff_root().iterdir())
+
+    def snapshot_of(path, wangp):
+        control.use_transport(wangp)
+        try:
+            return macros.snapshot_of_file(path)
+        finally:
+            control.use_transport(None)
+
+    targets.use_readiness(watched)
+    reader = Reader()
+    answer = snapshot_of(video, reader)
+    r.check("a file's settings are asked for by a reference, never by its path",
+            len(reader.references()) == 1 and protocol.valid_handoff_id(reader.references()[0])
+            and not any(str(video) in json.dumps(payload) or "harbour" in json.dumps(payload)
+                        for _operation, payload in reader.asked), str(reader.asked))
+    r.check("the note named the file while the bridge read it", reader.notes == [str(video)], str(reader.notes))
+    r.check("and is gone once the answer is in", leftovers() == [], str(leftovers()))
+    r.check("no model is asked for: the file's own is the one read",
+            all(not payload.get("model_type") for operation, payload in reader.asked
+                if operation == protocol.CONTROL_COMPOSE), str(reader.asked))
+    r.check("the answer is a snapshot's, key for key", sorted(answer) == keys, str(sorted(answer)))
+    r.check("of the file's own model, asked of the readiness gate fresh",
+            asked == [({"type": GGUF}, True)], str(asked))
+    r.check("its settings are the file's, kept whole, under a base that says it was a file",
+            answer["ok"] and answer["snapshot"]["settings"] == FILE_SETTINGS
+            and answer["snapshot"]["source"] == protocol.BASE_FILE and answer["snapshot"]["model_type"] == GGUF,
+            str(answer.get("snapshot")))
+    r.check("and what a call may change is read from them: the prompt, the size and the LoRAs with their schedules",
+            answer["prompt"] == FILE_SETTINGS["prompt"] and answer["size"] == {"width": 832, "height": 480}
+            and answer["loras"] == [{"name": "motion.safetensors", "weight": 1.0, "multiplier": "1.0,0.8,0.6"}],
+            str({key: answer.get(key) for key in ("prompt", "size", "loras")}))
+    r.check("the target and its family are the gate's, in ModelSwitchRefiner's words",
+            answer["target"] == targets.TARGET_LTX23 and answer["family"] == "ltx23"
+            and answer["fields"] == ["start", "end"] and answer["version"] == macros.VERSION,
+            str({key: answer.get(key) for key in ("target", "family", "fields")}))
+    control.use_transport(Child())
+    try:
+        made = macros.submit(answer, PROMPT)
+    finally:
+        control.use_transport(None)
+    stored = _stored(made.get("job_id")) or {}
+    r.check("a macro made from a file runs as any other: checked, then stored at the file's settings",
+            made.get("ok") is True and (stored.get("snapshot") or {}).get("source") == protocol.BASE_FILE
+            and (stored.get("snapshot") or {}).get("settings", {}).get("num_inference_steps") == 8,
+            str({key: made.get(key) for key in ("ok", "code", "message")}))
+
+    for name, path in (("that is not there", folder / "gone.mp4"),
+                       ("named by a relative path", pathlib.Path(os.path.relpath(video))),
+                       ("named by nothing", ""), ("named by None", None), ("that is a folder", folder)):
+        reader = Reader()
+        answer = snapshot_of(path, reader)
+        r.check(f"a file {name} is refused before WanGP is asked",
+                answer["ok"] is False and answer["code"] == errors.REQUEST_INVALID
+                and answer["message"] == "That file is not there." and not reader.asked, str(answer))
+    for path in (text, folder / "still.gif"):
+        if not path.exists():
+            path.write_bytes(b"GIF89a")
+        reader = Reader()
+        answer = snapshot_of(path, reader)
+        r.check(f"a {path.suffix} file, which WanGP reads no settings from, is refused before WanGP is asked",
+                answer["ok"] is False and answer["code"] == errors.OUTPUT_NO_SETTINGS and answer["message"]
+                and not reader.asked, str(answer))
+
+    for name, reader, code, words in (
+            ("that does not answer", Reader(hello_status=503), errors.CONTROL_UNAVAILABLE, "not answering"),
+            ("that cannot be reached", Reader(hello_status="raises"), errors.CONTROL_UNAVAILABLE, "not answering"),
+            ("whose bridge is older than 1.23.0", Reader(settings_file=False), errors.BRIDGE_COMPONENT_INCOMPATIBLE,
+             "reinstall it from the WanGP tab")):
+        answer = snapshot_of(video, reader)
+        r.check(f"a WanGP {name} is refused in a sentence, with no reference written and nothing read",
+                answer["ok"] is False and answer["code"] == code and words in answer["message"]
+                and not reader.references() and leftovers() == [], str(answer))
+
+    for code, words in ((errors.OUTPUT_NO_SETTINGS, "That file holds no settings WanGP can read."),
+                        (errors.MODEL_UNAVAILABLE, "That file was made with a model this WanGP does not have."),
+                        (errors.HANDOFF_NOT_FOUND, "That file is not there any more."),
+                        (errors.COMPOSE_UNAVAILABLE, "That file's settings could not be read.")):
+        reader = Reader(refusal=code)
+        answer = snapshot_of(video, reader)
+        r.check(f"the bridge's {code} is said in a sentence, and the reference is gone all the same",
+                answer["ok"] is False and answer["code"] == code and answer["message"] == words
+                and len(reader.references()) == 1 and leftovers() == [], str(answer))
+
+    targets.use_readiness(blocked)
+    answer = snapshot_of(video, Reader())
+    r.check("a model the readiness gate turns away is refused in the gate's own words",
+            answer["ok"] is False and answer["code"] == errors.WANGP_NOT_RUNNING
+            and answer["message"] == "WanGP is not running.", str(answer))
+    targets.use_readiness(watched)
+
+    answer = snapshot_of(video, Reader(missing=["motion.safetensors"]))
+    r.check("a LoRA the file was made with that WanGP does not hold is an error, named in a sentence",
+            answer["ok"] is False and answer["code"] == errors.SETTINGS_LORA_MISSING
+            and answer["message"] == 'That file was made with the LoRA "motion.safetensors", which WanGP does not have.',
+            str(answer))
+    many = [f"{letter}.safetensors" for letter in "abcdef"]
+    answer = snapshot_of(video, Reader(missing=many))
+    r.check("several are named together, four of them and how many more",
+            answer["ok"] is False and answer["code"] == errors.SETTINGS_LORA_MISSING
+            and answer["message"] == ('That file was made with LoRAs WanGP does not have: "a.safetensors", '
+                                      '"b.safetensors", "c.safetensors", "d.safetensors" and 2 more.'), str(answer))
+    r.check("the missing LoRA's code has words of its own", bool(errors.message(errors.SETTINGS_LORA_MISSING)))
+
+    # Under the real readiness decision: the file's model, checked as WanGP defines it.
+    targets.use_readiness(None)
+    targets.forget()
+    control.reset_for_tests()
+    reader = Reader(last_model="minimax_h3_fl2va")
+    answer = snapshot_of(video, reader)
+    r.check("under the real gate, a file of the user's LTX 2.3 Distilled GGUF is that model, whatever WanGP last chose",
+            answer["ok"] and answer["target"] == targets.TARGET_LTX23 and answer["model"].get("type") == GGUF,
+            str({key: answer.get(key) for key in ("ok", "code", "message", "target")}))
+    r.check("and the gate checked that model, not the page's",
+            [payload.get("model_type") for operation, payload in reader.asked if operation == protocol.CONTROL_MODEL] == [GGUF],
+            str(reader.operations()))
+    targets.use_readiness(ready)
+
+    lines = []
+    original = outbox._journal  # noqa: SLF001
+    outbox._journal = lambda message: lines.append(str(message))  # noqa: SLF001
+    try:
+        snapshot_of(video, Reader())
+        snapshot_of(video, Reader(missing=["motion.safetensors"]))
+        snapshot_of(video, Reader(settings_file=False))
+        snapshot_of(video, Reader(refusal=errors.MODEL_UNAVAILABLE))
+    finally:
+        outbox._journal = original  # noqa: SLF001
+    r.check("the journal says what came of each file's snapshot",
+            lines == [f"macros: snapshot of a file's settings: {GGUF} ({len(FILE_SETTINGS)} settings)",
+                      f"macros: snapshot of a file refused: 1 LoRA(s) not here ({GGUF})",
+                      "macros: snapshot of a file refused: the bridge is older than 1.23.0",
+                      "macros: snapshot of a file refused: MODEL_UNAVAILABLE"], str(lines))
+    r.check("and never the file's name, its folder, its prompt or a LoRA's name",
+            not any("harbour" in line or str(folder) in line or "gulls" in line or "motion" in line for line in lines),
+            str(lines))
+
+
 def quiet_checks(r: Results, scratch) -> None:
     setup(scratch)
     lines = []
@@ -775,6 +990,7 @@ def run() -> Results:
             submit_checks(r, str(pathlib.Path(scratch) / "submit"))
             status_checks(r, str(pathlib.Path(scratch) / "status"))
             progress_checks(r, str(pathlib.Path(scratch) / "progress"))
+            file_checks(r, str(pathlib.Path(scratch) / "file"))
             quiet_checks(r, str(pathlib.Path(scratch) / "quiet"))
         finally:
             control.use_transport(None)
@@ -782,6 +998,7 @@ def run() -> Results:
             outbox.reset_for_tests()
             executor.reset_for_tests()
             config.use_config_dir(None)
+            wangp_config.use_config_dir(None)
     return r
 
 

@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
-BRIDGE_VERSION = "1.22.0"
+BRIDGE_VERSION = "1.23.0"
 
 #: The early filter, and only the early filter. Section 14.2: a version string
 #: alone never proves compatibility - functional resolution does - but a build
@@ -413,6 +413,10 @@ GLOBALS: typing.Tuple[str, ...] = (
     # without downloading anything, for a count the page says.
     "get_settings_from_file", "get_model_settings", "set_model_settings", "get_default_settings",
     "check_loras_exist",
+    # Bridge 1.23.0, a file's settings as a job's base: the settings WanGP
+    # names the pictures, videos and sounds a task is given by, which a file
+    # records as paths on the machine that made it - left out of the base.
+    "ATTACHMENT_KEYS",
 )
 
 #: The exact Wan2GP revision the protocol-6 control plane was proven against.

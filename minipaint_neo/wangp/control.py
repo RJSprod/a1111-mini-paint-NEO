@@ -222,17 +222,21 @@ def compose(
     session_hash: str = "",
     inherit: bool = True,
     timeout: float = COMPOSE_TIMEOUT,
+    settings_ref: str = "",
 ) -> dict:
     """The settings base a job will run at, and where it came from.
 
     ``inherit`` False asks the child not to read the user's committed form at
     all, so WanGP fills the job in from that model's own saved defaults.
+    ``settings_ref`` (bridge 1.23.0) is a reference handoff naming a file
+    WanGP made, whose own settings are the base (``protocol.BASE_FILE``): the
+    model is the file's, and ``model_type`` is not asked.
     """
-    answer = call(
-        protocol.CONTROL_COMPOSE,
-        {"model_type": model_type, "session_hash": session_hash, "inherit": bool(inherit)},
-        timeout,
-    )
+    payload: typing.Dict[str, typing.Any] = {"model_type": model_type, "session_hash": session_hash,
+                                              "inherit": bool(inherit)}
+    if settings_ref:
+        payload["settings_ref"] = settings_ref
+    answer = call(protocol.CONTROL_COMPOSE, payload, timeout)
     return protocol.normalize_compose_answer(answer)
 
 

@@ -64,6 +64,19 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
+#: A file that holds no settings WanGP can read (bridge 1.23.0): Forge's own code for
+#: an output without settings, said in its words there.
+NO_SETTINGS = "OUTPUT_NO_SETTINGS"
+
+#: WanGP's attachment settings, for a build that does not hand ``ATTACHMENT_KEYS``
+#: over: the pictures, videos and sounds a job is given, which a file's settings name
+#: by where they were on the machine that made it.
+ATTACHMENT_KEYS = ("image_start", "image_end", "image_refs", "image_guide", "image_mask",
+                   "video_guide", "video_guide2", "video_guide3", "video_mask", "video_source",
+                   "audio_guide", "audio_guide2", "audio_guide3", "audio_source",
+                   "replace_voice_sample", "replace_voice_sample2", "custom_guide")
+
+
 class ComposeError(Exception):
     """A refusal with a control-plane code."""
 
@@ -136,6 +149,103 @@ class Composer:
             "residency_key": self.compat.residency_key(settings, chosen),
             "model": self._model_block(chosen),
         }
+
+    def compose_file(self, path: typing.Any) -> dict:
+        """Bridge 1.23.0: the settings a file WanGP made carries, as a job's base.
+
+        For ModelSwitchRefiner's ``@object.info`` (``macros.snapshot_of_file`` on
+        Forge's side): a video or picture of the user's, its own settings made a macro
+        for one conversation - "My goal is not to recreate the exact image or video,
+        but to get something like it". The file comes by a reference handoff the
+        caller resolved (``handoff.resolve_reference``), never a path from a page.
+
+        Read by WanGP's own reader of a file's settings, ``get_settings_from_file`` -
+        the first step of its Load Settings box - twice. First with nothing of this
+        WanGP's merged in and no model of its own in the state, which says which
+        model made the file: one this WanGP does not have reads as none, where the
+        reader would otherwise put the page's model in its place. Then over that
+        model's saved defaults (``get_default_settings``, the settings WanGP loads
+        when the model is chosen), as the box loads a file into a page, so the base
+        holds every setting a job needs. The file's source pictures are left out
+        (``ATTACHMENT_KEYS``): a macro's job is given its own. Its LoRAs that the
+        model's folder does not hold are named (``missing_loras``, WanGP's own
+        ``check_loras_exist`` with nothing downloaded) so the caller can refuse in a
+        sentence; a LoRA WanGP knows where to fetch is not one of them, since WanGP
+        downloads it when the job runs. Nothing of the user's is written: not a page,
+        not a saved setting (WanGP's own ``get_default_settings`` writes a model's
+        defaults file the first time they are asked for, as it does when the model is
+        first chosen).
+        """
+        reader = self.compat.host.read_global("get_settings_from_file")
+        if not callable(reader):
+            raise ComposeError(protocol.COMPOSE_UNAVAILABLE, "this WanGP handed over no get_settings_from_file")
+        target = str(path)
+        try:
+            first = reader({"model_type": None, "active_form": "add"}, target, False, False, False,
+                           skip_validate_settings=True)
+        except Exception as error:
+            # The reader resolves a file's LoRAs against the folder of the model it
+            # settled on (``get_lora_dir``), and a model this WanGP does not have
+            # settles on none here, which that refuses as "loras unknown".
+            if str(error) == "loras unknown":
+                raise ComposeError(protocol.MODEL_UNAVAILABLE, "that file was made with a model this WanGP does not have")
+            raise ComposeError(protocol.COMPOSE_UNAVAILABLE, f"WanGP's reader failed: {type(error).__name__}")
+        found = first[0] if isinstance(first, (list, tuple)) and first else None
+        # A record of Deepy's display (``is_deepy_display_metadata``) is handed back
+        # as it is, and holds no generation's settings.
+        if not isinstance(found, dict) or str(found.get("model_type") or "").strip() == "Deepy":
+            raise ComposeError(NO_SETTINGS, "WanGP found no settings it can read in that file")
+        chosen = str(found.get("model_type") or "").strip()
+        if not chosen:
+            raise ComposeError(protocol.MODEL_UNAVAILABLE, "that file was made with a model this WanGP does not have")
+        self._require_model(chosen)
+        try:
+            read = reader({"model_type": chosen, "active_form": "add"}, target, False, True, False,
+                          skip_validate_settings=True)
+        except Exception as error:
+            raise ComposeError(protocol.COMPOSE_UNAVAILABLE, f"WanGP's reader failed: {type(error).__name__}")
+        settings = read[0] if isinstance(read, (list, tuple)) and read else None
+        if not isinstance(settings, dict) or not settings:
+            raise ComposeError(NO_SETTINGS, "WanGP found no settings it can read in that file")
+        # The reader hands back a dict of its own each time (the file read again, over a
+        # fresh read of the model's defaults file), so it is changed here as it is.
+        settings["model_type"] = chosen
+        settings.pop(self.compat.settings_key(compatibility.CLIENT_ID) or "client_id", None)
+        settings.pop("state", None)
+        attachments = self.compat.host.read_global("ATTACHMENT_KEYS")
+        for key in attachments if isinstance(attachments, (list, tuple)) else ATTACHMENT_KEYS:
+            settings.pop(key, None)
+        missing = self._missing_loras(chosen, settings.get("activated_loras"))
+        self._note(f"compose from a file: {chosen[:40]} ({len(settings)} settings"
+                   + (f", {len(missing)} LoRA(s) not here" if missing else "") + ")")
+        return {
+            "ok": True,
+            "settings": settings,
+            "source": protocol.BASE_FILE,
+            "model_type": chosen,
+            "wan2gp_version": self.compat.wan2gp_version,
+            "residency_key": self.compat.residency_key(settings, chosen),
+            "model": self._model_block(chosen),
+            "missing_loras": missing,
+        }
+
+    def _missing_loras(self, model_type: str, loras: typing.Any) -> typing.List[str]:
+        """The LoRAs of ``loras`` this model's folder does not hold, by WanGP's own
+        check with nothing downloaded; none when the check cannot be made."""
+        check = self.compat.host.read_global("check_loras_exist")
+        if not callable(check) or not isinstance(loras, (list, tuple)):
+            return []
+        missing = []
+        for lora in loras:
+            if not isinstance(lora, str) or not lora:
+                continue
+            try:
+                if check(model_type, [lora]):
+                    missing.append(lora[:protocol.MAX_MISSING_LORA_NAME])
+            except Exception:
+                # A check that cannot be made is no reason to doubt the LoRA.
+                continue
+        return missing[:protocol.MAX_MISSING_LORAS]
 
     # -- the three sources ---------------------------------------------------
 

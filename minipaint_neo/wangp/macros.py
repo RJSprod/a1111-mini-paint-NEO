@@ -21,6 +21,14 @@ taken from the conversation. It reads this module by name, as it reads
     reads it (a value a step, a phase or a branch: ``1,0.5;0.8``) and ``weight`` that
     word's first number (:func:`loras_of`). Refused in a sentence otherwise.
 
+``snapshot_of_file(path)``
+    Bridge 1.23.0: the same answer, of the settings a video or picture WanGP made
+    carries - the file's own model, its settings over that model's saved defaults,
+    read by WanGP's own ``get_settings_from_file`` - for ModelSwitchRefiner's
+    ``@object.info``. The file goes to the bridge as a reference note, never a path.
+    Refused as ``snapshot`` is, and for a file with no settings, made with a model
+    this WanGP does not have, or naming LoRAs it does not have (``SETTINGS_LORA_MISSING``).
+
 ``submit(macro, prompt, images=None, size=None, loras=None)``
     One server-executed job (``origin`` ``api``, never gated by the Clipboard's screens)
     at the macro's frozen settings, with the prompt, the size (``resolution``) and the
@@ -256,6 +264,104 @@ def snapshot(model: typing.Any = None) -> dict:
     settings = frozen["settings"]
     target = view.get("target") or ""
     _journal(f"snapshot of {model_type[:40]} ({len(settings)} settings)")
+    return {
+        "ok": True,
+        "version": VERSION,
+        "code": "",
+        "message": "",
+        "target": target,
+        "label": view.get("target_label") or block.get("label") or model_type,
+        "family": FAMILIES.get(target, ""),
+        "model": block,
+        "fields": list(view.get("fields") or []),
+        "snapshot": frozen,
+        "prompt": str(settings.get("prompt") or ""),
+        "size": size_of(settings),
+        "loras": loras_of(settings),
+    }
+
+
+def snapshot_of_file(path: typing.Any) -> dict:
+    """Bridge 1.23.0: the settings a video or picture WanGP made carries, as a macro
+    keeps them - the same answer as :func:`snapshot`'s, of the file's own model.
+
+    For ModelSwitchRefiner's ``@object.info`` (its ``mc_plus_objects``): a file of the
+    user's objects folder named in a conversation, whose settings become a macro for that
+    conversation alone - "My goal is not to recreate the exact image or video, but to get
+    something like it". ``path`` is a file that extension already found in that folder;
+    the bridge is handed a reference note to it (``handoff.write_reference``, as View
+    Outputs' Send to WanGP hands one), never the path, and reads it with WanGP's own
+    reader of a file's settings over the model's saved defaults
+    (``compose.Composer.compose_file``). Refused in a sentence: a kind of file WanGP
+    reads no settings from, a WanGP not answering or a bridge older than 1.23.0, a file
+    with no settings or made with a model this WanGP does not have, a model the readiness
+    gate turns away (not one of the four, not downloaded), and - 2026-12-11: "If a macro
+    from an object tries to recall a LoRa or a model checkpoint that doesn't exist, I
+    should get an error" - LoRAs this WanGP's folder for the model does not hold.
+    """
+    from ..clipboard import executor, targets
+    from . import control, handoff, protocol
+
+    found = pathlib.Path(str(path or ""))
+    if not str(path or "") or not found.is_absolute() or not found.is_file():
+        return _refusal(errors.REQUEST_INVALID, "That file is not there.")
+    if not found.name.lower().endswith(protocol.SETTINGS_FILE_SUFFIXES):
+        return _refusal(errors.OUTPUT_NO_SETTINGS)
+    try:
+        hello = control.hello(timeout=control.MODEL_TIMEOUT)
+    except IntegrationError as error:
+        _journal(f"snapshot of a file: WanGP did not answer ({error.code})")
+        return _refusal(error.code, "WanGP is not answering, so that file's settings could not be read.")
+    except Exception as error:  # noqa: BLE001 - said as a refusal, never raised to the caller
+        _journal(f"snapshot of a file: WanGP did not answer ({type(error).__name__})")
+        return _refusal(errors.CONTROL_UNAVAILABLE,
+                        "WanGP is not answering, so that file's settings could not be read.")
+    if not (hello.get("capabilities") or {}).get("settings_file"):
+        _journal("snapshot of a file refused: the bridge is older than 1.23.0")
+        return _refusal(errors.BRIDGE_COMPONENT_INCOMPATIBLE,
+                        "WanGP's bridge is older than 1.23.0 and cannot read a file's settings: "
+                        "reinstall it from the WanGP tab.")
+    try:
+        reference = handoff.write_reference(found)
+    except IntegrationError as error:
+        return _refusal(error.code, "That file could not be handed to WanGP.")
+    try:
+        answer = control.compose(settings_ref=reference)
+    except IntegrationError as error:
+        answer = {"ok": False, "code": error.code, "message": ""}
+    finally:
+        handoff.discard(reference)
+    if not answer.get("ok"):
+        code = answer.get("code") or errors.COMPOSE_UNAVAILABLE
+        _journal(f"snapshot of a file refused: {code}")
+        said = {
+            errors.OUTPUT_NO_SETTINGS: "That file holds no settings WanGP can read.",
+            errors.MODEL_UNAVAILABLE: "That file was made with a model this WanGP does not have.",
+            errors.HANDOFF_NOT_FOUND: "That file is not there any more.",
+            errors.HANDOFF_INVALID_ID: errors.message(errors.OUTPUT_NO_SETTINGS),
+        }.get(code, "That file's settings could not be read.")
+        return _refusal(code, said)
+    model_type = str(answer.get("model_type") or "")
+    view = targets.readiness({"type": model_type}, fresh=True)
+    if not view.get("ready"):
+        code = view.get("code") or errors.TARGET_UNKNOWN
+        _journal(f"snapshot of a file refused: {code} ({model_type[:40] or 'no model'})")
+        return _refusal(code, view.get("message") or "")
+    missing = [str(name) for name in answer.get("missing_loras") or []]
+    if missing:
+        _journal(f"snapshot of a file refused: {len(missing)} LoRA(s) not here ({model_type[:40]})")
+        if len(missing) == 1:
+            said = f'That file was made with the LoRA "{missing[0][:120]}", which WanGP does not have.'
+        else:
+            more = f" and {len(missing) - 4} more" if len(missing) > 4 else ""
+            said = ("That file was made with LoRAs WanGP does not have: "
+                    + ", ".join(f'"{name[:80]}"' for name in missing[:4]) + more + ".")
+        return _refusal(errors.SETTINGS_LORA_MISSING, said)
+    frozen = executor._snapshot_from(answer, {})  # noqa: SLF001 - the one shape a job stores
+    settings = frozen["settings"]
+    target = view.get("target") or ""
+    block = dict(view.get("model") or answer.get("model") or {})
+    _journal(f"snapshot of a file's settings: {model_type[:40]} ({len(settings)} settings)")
     return {
         "ok": True,
         "version": VERSION,

@@ -169,6 +169,9 @@ TARGET_NOT_DOWNLOADED = "TARGET_NOT_DOWNLOADED"
 TARGET_CHECK_UNAVAILABLE = "TARGET_CHECK_UNAVAILABLE"
 #: The LTX writer (for LTX 2.3 and 2.5) is not in the installed ModelSwitchRefiner.
 ENHANCE_LTX_UNSUPPORTED = "ENHANCE_LTX_UNSUPPORTED"
+#: A file's settings name a LoRA this WanGP's folder for that model does not hold
+#: (``macros.snapshot_of_file``, ModelSwitchRefiner's ``@object.info``).
+SETTINGS_LORA_MISSING = "SETTINGS_LORA_MISSING"
 
 # -- the Clipboard's archives ------------------------------------------------
 #: Folders on the Forge host the Clipboard shows in place of its storage
@@ -271,6 +274,7 @@ MESSAGES: dict[str, str] = {
     SERVICE_UNAVAILABLE: "This WanGP build does not expose the generation service the unattended queue submits through.",
     COMPOSE_UNAVAILABLE: "WanGP's settings for that model could not be read, so nothing was queued at settings nobody chose.",
     MODEL_UNAVAILABLE: "The model this job was composed for is not available in WanGP any more.",
+    SETTINGS_LORA_MISSING: "That file was made with LoRAs this WanGP does not have.",
     ENHANCE_EXTENSION_MISSING: "Prompt enhancement needs the SD-Neo-ModelSwitchRefiner extension, which is not installed here.",
     ENHANCE_SWITCHED_OFF: "LLM Studio is switched off in this WebUI's settings, so the prompt was not enhanced. Nothing was switched on for you.",
     ENHANCE_NOT_CONFIGURED: "LLM Studio has no enhancement model set up; choose one there first.",

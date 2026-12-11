@@ -234,6 +234,18 @@ those keys were remembered from WanGP, not checked against its source: what
 they hold when a task starts is the task before's and counts for nothing until
 it moves, anything in another shape is no steps, and WanGP's console says once a
 task, by key name alone, whether WanGP reported steps (`progress:` lines).
+Bridge 1.23.0 composes a job's base from a file WanGP made
+(`capabilities.settings_file`): a compose that names a reference handoff
+(`settings_ref`, the note View Outputs' Send to WanGP writes, never a path)
+reads that file with WanGP's own `get_settings_from_file` twice - first with
+nothing merged and no page model to fall back on, which says which model made
+the file (one this WanGP does not have reads as none, `MODEL_UNAVAILABLE`), then
+over that model's saved defaults - leaves out the pictures the file was given
+(WanGP's `ATTACHMENT_KEYS`), and names the LoRAs the model's folder lacks
+(`missing_loras`, WanGP's `check_loras_exist` with nothing downloaded; a LoRA
+WanGP knows where to fetch is not one). It is for SD-Neo-ModelSwitchRefiner's
+`@object.info` (Forge's `macros.snapshot_of_file`), and was read against
+Wan2GP's main on 2026-12-11 and run only against a stand-in of that reader.
 
 Adding a new receiver - a control image, a positioned reference - is three
 declarations and no new machinery: a row in `compatibility.COMPONENTS`, a row

@@ -34,6 +34,7 @@ from harness import Results, ROOT, setup_path
 
 setup_path()
 
+import copy  # noqa: E402
 import importlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -591,6 +592,259 @@ def inheritance_checks(r: Results) -> None:
     r.check("and the user's form was never read at all, not read and discarded", asked == [], str(asked))
     r.check("the model still travels, because a task without one is a task WanGP skips",
             answer["settings"]["model_type"] == "t2v", str(answer["settings"].get("model_type")))
+
+
+class _FileWgp:
+    """WanGP's reader of a file's settings as wgp.py has it, read on 2026-12-11 against
+    Wan2GP's main (``get_settings_from_file``): the settings the file carries, refused
+    unless they say WanGP made them (``has_wangp_settings``: a ``type`` naming WanGP)
+    when nothing is merged; a record of Deepy's display handed back as it is; the model
+    they name if this WanGP has it, else the state's - the page's, ``get_state_model_type``;
+    merged over that model's saved defaults when asked (a state with no ``all_settings``
+    gets ``get_default_settings``, a fresh copy); the LoRAs placed in that model's folder
+    (``get_lora_dir``, which refuses a model it cannot place with "loras unknown"); and the
+    model written into what it hands back. ``check_loras_exist`` answers an error sentence
+    for a LoRA the model's folder lacks, as WanGP's does with nothing downloaded, and none
+    for one it knows where to fetch."""
+
+    def __init__(self, files, models, present=(), fetchable=(), defaults=None):
+        self.files = files
+        self.models = models
+        self.present, self.fetchable = set(present), set(fetchable)
+        self.defaults = defaults or {}
+        self.reads = []
+        self.checked = []
+        self.fail = None
+
+    @staticmethod
+    def _lora_dir(model_type, models):
+        if model_type not in models:
+            raise Exception("loras unknown")
+        return f"loras/{model_type}"
+
+    def get_settings_from_file(self, state, file_path, allow_json, merge_with_defaults, switch_type_if_compatible,
+                               min_settings_version=0, merge_loras=None, skip_validate_settings=False,
+                               merge_factory_defaults=False):
+        self.reads.append({"path": str(file_path), "model": state.get("model_type"), "merge": merge_with_defaults,
+                           "json": allow_json, "switch": switch_type_if_compatible, "skip": skip_validate_settings,
+                           "factory": merge_factory_defaults, "loras": merge_loras})
+        if self.fail is not None:
+            raise self.fail
+        state["_last_settings_file_error"] = None
+        carried = self.files.get(pathlib.Path(str(file_path)).name)
+        configs = copy.deepcopy(carried) if isinstance(carried, dict) else None
+        if not isinstance(configs, dict) or (not merge_with_defaults and "WanGP" not in str(configs.get("type") or "")):
+            return None, False, False
+        if str(configs.get("model_type", "") or "").strip() == "Deepy":
+            return configs, True, False
+        current = state["model_type" if state.get("active_form", "add") == "add" else "edit_model_type"]
+        model_type = configs.get("model_type")
+        if model_type not in self.models:
+            model_type = current
+        if merge_with_defaults:
+            defaults = copy.deepcopy(self.defaults.get(model_type, {}))
+            defaults.update(configs)
+            configs = defaults
+        loras = configs.get("activated_loras", [])
+        if loras:
+            self._lora_dir(model_type, self.models)
+        configs["activated_loras"] = loras or []
+        configs["loras_multipliers"] = configs.get("loras_multipliers", "")
+        configs["model_type"] = model_type
+        return configs, True, False
+
+    def check_loras_exist(self, model_type, loras, download=False, send_cmd=None, gen=None):
+        self.checked.append((model_type, list(loras), download))
+        self._lora_dir(model_type, self.models)
+        missing = [lora for lora in loras if lora not in self.present and lora not in self.fetchable]
+        return f"The following Loras files are missing or invalid: {missing}." if missing else ""
+
+    def get_model_def(self, model_type):
+        return self.models.get(model_type)
+
+    def globals_map(self, **extra):
+        found = {"get_settings_from_file": self.get_settings_from_file, "check_loras_exist": self.check_loras_exist,
+                 "get_model_def": self.get_model_def}
+        found.update(extra)
+        return found
+
+
+#: What WanGP writes into a video it made: its settings, its ``type`` naming WanGP, the
+#: pictures it was given as paths on the machine that made it, and the run's own id.
+FILE_CARRIED = {
+    "type": "WanGP v19 by DeepBeepMeep - LTX-2 2.3 Distilled GGUF",
+    "model_type": "ltx2_22B_gguf",
+    "prompt": "a harbour at dusk, gulls overhead",
+    "resolution": "832x480",
+    "num_inference_steps": 8,
+    "activated_loras": ["motion.safetensors", "gone.safetensors", "hub.safetensors"],
+    "loras_multipliers": "1.0,0.8 0.6 1",
+    "image_start": ["C:/Users/someone/Pictures/start.png"],
+    "video_guide": "C:/Users/someone/Videos/guide.mp4",
+    "client_id": "f" * 32,
+}
+
+
+def file_checks(r: Results) -> None:
+    """Bridge 1.23.0: the settings a file WanGP made carries, as a job's base.
+
+    For ModelSwitchRefiner's ``@object.info``: a video of the user's objects folder made a
+    macro for one conversation - "My goal is not to recreate the exact image or video, but
+    to get something like it". Read by WanGP's own reader twice - first with nothing
+    merged and no model of the page's to fall back on, which is what says which model made
+    the file, then over that model's saved defaults - with the file's pictures left out
+    and the LoRAs this WanGP does not have named, for Forge to refuse in a sentence
+    (2026-12-11: "If a macro from an object tries to recall a LoRa or a model checkpoint
+    that doesn't exist, I should get an error").
+    """
+    compatibility, compose, control, _execution, _ledger, protocol = _modules()
+    models = {"ltx2_22B_gguf": {"name": "LTX-2 2.3 Distilled GGUF", "architecture": "ltx2_22B"},
+              "t2v": {"name": "T2V", "architecture": "t2v"}}
+    defaults = {"ltx2_22B_gguf": {"prompt": "the model's default prompt", "num_inference_steps": 30, "seed": -1,
+                                  "video_length": 121, "resolution": "1280x720", "loras_multipliers": ""}}
+    files = {
+        "harbour.mp4": FILE_CARRIED,
+        "plain.png": {"prompt": "a picture something else wrote"},
+        "elsewhere.mp4": dict(FILE_CARRIED, model_type="a_model_this_wangp_never_had"),
+        "elsewhere quiet.mp4": dict(FILE_CARRIED, model_type="a_model_this_wangp_never_had", activated_loras=[]),
+        "deepy.png": {"type": "WanGP v19 - Deepy", "model_type": "Deepy", "text": "a display record"},
+    }
+    notes = []
+    wangp = _FileWgp(files, models, present={"motion.safetensors"}, fetchable={"hub.safetensors"}, defaults=defaults)
+    compat = _compat(wangp.globals_map())
+    composer = compose.Composer(compat, note=notes.append)
+
+    answer = composer.compose_file("/outputs/harbour.mp4")
+    r.check("a file's settings are its base, and the base says it came from a file",
+            answer.get("ok") is True and answer.get("source") == protocol.BASE_FILE
+            and answer.get("model_type") == "ltx2_22B_gguf"
+            and answer["settings"].get("model_type") == "ltx2_22B_gguf", str({k: answer.get(k) for k in ("ok", "source", "model_type")}))
+    r.check("the file's own values win over the model's defaults, and what it did not say is the model's",
+            answer["settings"].get("prompt") == FILE_CARRIED["prompt"] and answer["settings"].get("num_inference_steps") == 8
+            and answer["settings"].get("video_length") == 121 and answer["settings"].get("seed") == -1,
+            str(answer["settings"]))
+    r.check("its LoRAs are kept as the file says them, schedules and all",
+            answer["settings"].get("activated_loras") == FILE_CARRIED["activated_loras"]
+            and answer["settings"].get("loras_multipliers") == FILE_CARRIED["loras_multipliers"], str(answer["settings"]))
+    r.check("the pictures and videos the file was given, by paths on the machine that made it, are left out",
+            not any(key in answer["settings"] for key in compose.ATTACHMENT_KEYS), str(sorted(answer["settings"])))
+    r.check("and so are the run's own id and any session",
+            "client_id" not in answer["settings"] and "state" not in answer["settings"], str(sorted(answer["settings"])))
+    r.check("a LoRA the model's folder lacks is named; one WanGP knows where to fetch is not",
+            answer.get("missing_loras") == ["gone.safetensors"], str(answer.get("missing_loras")))
+    r.check("each LoRA is asked of WanGP's own check for the file's model, with nothing downloaded",
+            wangp.checked == [("ltx2_22B_gguf", [name], False) for name in FILE_CARRIED["activated_loras"]], str(wangp.checked))
+    r.check("the file was read twice: first with no model to fall back on and nothing merged, then over its model's defaults",
+            [(read["model"], read["merge"]) for read in wangp.reads] == [(None, False), ("ltx2_22B_gguf", True)]
+            and all(read["path"] == "/outputs/harbour.mp4" for read in wangp.reads), str(wangp.reads))
+    r.check("as a media file, never a JSON or a zip, with no type switching, no LoRA merging and no validation",
+            all(read["json"] is False and read["switch"] is False and read["loras"] is None and read["skip"] is True
+                and read["factory"] is False for read in wangp.reads), str(wangp.reads))
+    r.check("the model block names the file's model", answer.get("model", {}).get("type") == "ltx2_22B_gguf"
+            and answer["model"].get("label") == "LTX-2 2.3 Distilled GGUF", str(answer.get("model")))
+    r.check("the answer survives Forge's reading of it whole",
+            protocol.normalize_compose_answer(answer)["missing_loras"] == ["gone.safetensors"]
+            and protocol.normalize_compose_answer(answer)["source"] == protocol.BASE_FILE)
+    r.check("WanGP's console hears what was read, with no path and no prompt",
+            notes and "ltx2_22B_gguf" in notes[-1] and "1 LoRA(s) not here" in notes[-1]
+            and not any("harbour" in note or "outputs" in note or "gulls" in note for note in notes), str(notes))
+
+    def refused(path, composer_=None):
+        try:
+            (composer_ or composer).compose_file(path)
+        except compose.ComposeError as error:
+            return error.code
+        return ""
+
+    r.check("a file whose settings WanGP did not write is no file to read",
+            refused("/outputs/plain.png") == compose.NO_SETTINGS == "OUTPUT_NO_SETTINGS")
+    r.check("nor is a file the reader finds nothing in at all", refused("/outputs/nothing.mp4") == compose.NO_SETTINGS)
+    r.check("nor a record of Deepy's display, which holds no generation's settings",
+            refused("/outputs/deepy.png") == compose.NO_SETTINGS)
+    wangp.reads.clear()
+    r.check("a file made with a model this WanGP does not have is said so, never read as another model's",
+            refused("/outputs/elsewhere quiet.mp4") == protocol.MODEL_UNAVAILABLE
+            and [read["merge"] for read in wangp.reads] == [False], str(wangp.reads))
+    r.check("and so when its LoRAs cannot be placed for want of a model",
+            refused("/outputs/elsewhere.mp4") == protocol.MODEL_UNAVAILABLE)
+    wangp.fail = ValueError("the file could not be parsed")
+    r.check("a reader that fails is said as WanGP's reader failing", refused("/outputs/harbour.mp4") == protocol.COMPOSE_UNAVAILABLE)
+    wangp.fail = None
+    r.check("as is a WanGP that hands over no reader",
+            refused("/outputs/harbour.mp4", compose.Composer(_compat({"get_model_def": wangp.get_model_def}))) == protocol.COMPOSE_UNAVAILABLE)
+    gone = dict(models)
+    gone.pop("ltx2_22B_gguf")
+    narrow = _FileWgp(files, models, present={"motion.safetensors"}, defaults=defaults)
+    r.check("a model WanGP's reader knows but whose definition is gone is refused as a model it does not have",
+            refused("/outputs/harbour.mp4", compose.Composer(_compat(narrow.globals_map(get_model_def=gone.get))))
+            == protocol.MODEL_UNAVAILABLE)
+
+    # WanGP's own list of attachment settings, when it hands it over, is the one used.
+    own = _FileWgp(files, models, present={"motion.safetensors", "gone.safetensors", "hub.safetensors"}, defaults=defaults)
+    answer = compose.Composer(_compat(own.globals_map(ATTACHMENT_KEYS=["image_start"]))).compose_file("/outputs/harbour.mp4")
+    r.check("WanGP's own list of attachment settings is the one left out when it hands it over",
+            "image_start" not in answer["settings"] and answer["settings"].get("video_guide") == FILE_CARRIED["video_guide"],
+            str(sorted(answer["settings"])))
+    r.check("and a file whose LoRAs are all here names none", answer.get("missing_loras") == [], str(answer.get("missing_loras")))
+    r.check("the bridge asks WanGP for its list of attachment settings",
+            "ATTACHMENT_KEYS" in compatibility.GLOBALS and "check_loras_exist" in compatibility.GLOBALS)
+
+    def failing_check(*_args, **_kwargs):
+        raise RuntimeError("the folder could not be listed")
+
+    answer = compose.Composer(_compat(own.globals_map(check_loras_exist=failing_check))).compose_file("/outputs/harbour.mp4")
+    r.check("a check that cannot be made is no reason to doubt a LoRA",
+            answer.get("ok") is True and answer.get("missing_loras") == [], str(answer.get("missing_loras")))
+
+    # Over the control plane: the file named by a reference Forge wrote, never a path.
+    scratch = tempfile.mkdtemp(prefix="minipaint-file-")
+    try:
+        outputs = pathlib.Path(scratch) / "objects"
+        outputs.mkdir()
+        video = outputs / "harbour.mp4"
+        video.write_bytes(b"\x00" * 16)
+        environ = _environ(scratch, _free_port())
+        wangp.reads.clear()
+        surface = control.ControlSurface(
+            _compat(wangp.globals_map(get_default_settings=lambda _model_type: {"steps": 30}), environ=environ),
+            environ=environ, note=lambda _text: None)
+        r.check("the surface opens for a file's settings", surface.start() is True)
+        try:
+            r.check("its hello says it reads a file's settings, so Forge asks it",
+                    surface.hello().get("capabilities", {}).get("settings_file") is True
+                    and protocol.normalize_control_hello(surface.hello())["capabilities"]["settings_file"] is True,
+                    str(surface.hello().get("capabilities")))
+            reference = "c" * 32
+            (pathlib.Path(scratch) / (reference + protocol.HANDOFF_REFERENCE_SUFFIX)).write_text(
+                json.dumps({"path": str(video), "written": "2026-12-11T00:00:00Z"}), encoding="utf-8")
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"settings_ref": reference})
+            r.check("a compose that names a reference reads the file the note names",
+                    status == 200 and body.get("source") == protocol.BASE_FILE
+                    and [read["path"] for read in wangp.reads] == [str(video), str(video)], str((status, wangp.reads)))
+            r.check("its model the file's, whatever a model_type beside it says",
+                    surface.dispatch(protocol.CONTROL_COMPOSE, {"settings_ref": reference, "model_type": "t2v"})[1].get("model_type")
+                    == "ltx2_22B_gguf")
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"settings_ref": "d" * 32})
+            r.check("a reference that is not there is refused by its code, its detail kept here",
+                    status == 409 and body.get("code") == compatibility.HANDOFF_NOT_FOUND
+                    and body.get("message") == "the file the reference names could not be read"
+                    and scratch not in json.dumps(body), str(body))
+            video.unlink()
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"settings_ref": reference})
+            r.check("as is one whose file has gone since",
+                    status == 409 and body.get("code") == compatibility.HANDOFF_NOT_FOUND and str(video) not in json.dumps(body),
+                    str(body))
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"settings_ref": "../../etc/passwd"})
+            r.check("and a reference that is not one is refused before anything is read",
+                    status == 400 and body.get("code") == protocol.QUEUE_CODE_REQUEST_INVALID, str(body))
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"model_type": "t2v", "inherit": False})
+            r.check("a compose with no reference is the model's, as before",
+                    status == 200 and body.get("source") == protocol.BASE_FACTORY and body.get("model_type") == "t2v",
+                    str((status, body))[:160])
+        finally:
+            surface.stop()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def manifest_shape_checks(r: Results) -> None:
@@ -1607,8 +1861,8 @@ def session_checks(r: Results) -> None:
     bridge.resolve()
     bridge.state_keys = (compatibility.SESSION_STATE,) + tuple(k for k in bridge.state_keys if k != compatibility.SESSION_STATE)
     handshake = bridge.compat.handshake(bridge_session="s", environ=environ)
-    r.check("the handshake offers the session capability, and the bridge is 1.22.0",
-            compatibility.BRIDGE_VERSION == "1.22.0"
+    r.check("the handshake offers the session capability, and the bridge is 1.23.0",
+            compatibility.BRIDGE_VERSION == "1.23.0"
             and handshake["capabilities"].get("session") is True)
     r.check("and, from 1.11.0, says the page may be made compact under focus (LAYOUT_STATE)",
             handshake["capabilities"].get("layout_compact") is True, str(handshake["capabilities"]))
@@ -1623,7 +1877,7 @@ def session_checks(r: Results) -> None:
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
     r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video and a running task's progress among its capabilities",
-            info.get("version") == "1.22.0" and info.get("bridge_version") == "1.22.0"
+            info.get("version") == "1.23.0" and info.get("bridge_version") == "1.23.0"
             and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
             and "progress" in (info.get("capabilities") or [])
             and "studio_video" in (info.get("capabilities") or [])
@@ -2305,6 +2559,7 @@ def run() -> Results:
     r = Results("wangp control")
     identity_checks(r)
     inheritance_checks(r)
+    file_checks(r)
     manifest_shape_checks(r)
     output_path_checks(r)
     many_queued_checks(r)

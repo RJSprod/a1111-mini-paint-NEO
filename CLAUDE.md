@@ -842,7 +842,11 @@ all five functions:
   WanGP says it chose last, asked fresh. Never of `control.last_hello()`'s: that is a hello
   the queue's thread took in the last fifteen seconds, which an idle WanGP has none of, and
   until 2026-12-09 it was the only answer - every snapshot of the user's LTX 2.3 Distilled
-  was refused as "WanGP has not said which model it is on yet";
+  was refused as "WanGP has not said which model it is on yet". Its answer carries
+  `resolutions` (since 2026-12-12, bridge 1.24.0, `capabilities.resolutions`): WanGP's own
+  table of sizes for the model - what its Resolution list offers, each marked where WanGP
+  recommends it - from which that extension's model chooses a video's size ("for video, has
+  to be one of wan2gp allowable resolution"), `None` from an older bridge;
 - `submit()`, one server-executed `api` job at the macro's frozen settings. WanGP's own check
   is asked before it is stored (*Check before you store*), through `outbox.submit`'s
   `settings`, the one way a caller's own base goes in, and only for the server executor.
@@ -1055,4 +1059,9 @@ keys - is the first thing to look at. Bridge 1.23.0's file settings (`snapshot_o
 if `@object.info` on a WanGP video says the file holds no settings or names the wrong model,
 WanGP's console's `compose from a file:` line (or its absence) and the journal's `macros:
 snapshot of a file` line are the first things to look at, then whether the hello said
-`settings_file` (a bridge to reinstall).
+`settings_file` (a bridge to reinstall). Bridge 1.24.0's table of sizes (`snapshot()`'s
+`resolutions`, 2026-12-12) was read against Wan2GP's main (`get_resolution_choices` and
+`shared/resolutions.py`) and run only against a stand-in of them: if WanGP macros offer no
+sizes, whether the hello said `resolutions` (a bridge to reinstall) is the first thing to look
+at, then WanGP's console's `resolutions:` line, which says once a model why WanGP's table could
+not be read.

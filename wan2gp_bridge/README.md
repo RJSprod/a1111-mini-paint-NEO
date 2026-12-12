@@ -246,6 +246,19 @@ over that model's saved defaults - leaves out the pictures the file was given
 WanGP knows where to fetch is not one). It is for SD-Neo-ModelSwitchRefiner's
 `@object.info` (Forge's `macros.snapshot_of_file`), and was read against
 Wan2GP's main on 2026-12-11 and run only against a stand-in of that reader.
+Bridge 1.24.0 says, with every base it composes, which sizes WanGP allows for
+the base's model (`resolutions`, and `capabilities.resolutions` in the hello):
+what WanGP's Resolution list offers for it - `get_resolution_choices`, asked
+with no current choice, so no "(Current)" row is added - each marked where
+WanGP's `resolution_utils.assess_resolution` recommends it, beside the rules
+that list was cut by (`resolution_metadata`: the model's block, its largest
+sides, its least size and its default-mode budget). Each of WanGP's functions
+is handed a copy of the model's definition; a WanGP that hands over none of
+them, or cannot answer, gives no table and never a failed compose, and WanGP's
+console says why once a model and reason (`resolutions:` lines). It is for
+SD-Neo-ModelSwitchRefiner's WanGP macros (Forge's `macros.snapshot`), which
+make a video only at one of those sizes, and was read against Wan2GP's main on
+2026-12-12 and run only against a stand-in of those functions.
 
 Adding a new receiver - a control image, a positioned reference - is three
 declarations and no new machinery: a row in `compatibility.COMPONENTS`, a row

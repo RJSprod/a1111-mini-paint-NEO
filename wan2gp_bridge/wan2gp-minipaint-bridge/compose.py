@@ -96,6 +96,9 @@ class Composer:
     ) -> None:
         self.compat = compat
         self._note = note or (lambda _text: None)
+        #: The models whose table of resolutions could not be read, with why:
+        #: said to WanGP's console once each (``_resolutions``).
+        self._unread: typing.Set[typing.Tuple[str, str]] = set()
 
     def available(self) -> bool:
         """Whether a base can be composed at all on this build."""
@@ -148,6 +151,7 @@ class Composer:
             "wan2gp_version": self.compat.wan2gp_version,
             "residency_key": self.compat.residency_key(settings, chosen),
             "model": self._model_block(chosen),
+            "resolutions": self._resolutions(chosen),
         }
 
     def compose_file(self, path: typing.Any) -> dict:
@@ -227,6 +231,7 @@ class Composer:
             "residency_key": self.compat.residency_key(settings, chosen),
             "model": self._model_block(chosen),
             "missing_loras": missing,
+            "resolutions": self._resolutions(chosen),
         }
 
     def _missing_loras(self, model_type: str, loras: typing.Any) -> typing.List[str]:
@@ -246,6 +251,76 @@ class Composer:
                 # A check that cannot be made is no reason to doubt the LoRA.
                 continue
         return missing[:protocol.MAX_MISSING_LORAS]
+
+    # -- the model's table of resolutions (bridge 1.24.0) --------------------
+
+    def _resolutions(self, model_type: str) -> typing.Optional[dict]:
+        """Bridge 1.24.0: the sizes WanGP's Resolution list offers for a model, and
+        which of them WanGP recommends - ``protocol.normalize_resolutions``'s table.
+
+        For SD-Neo-ModelSwitchRefiner's Conversation+ macros: a video's size "has to
+        be one of wan2gp allowable resolution", and that extension's model chooses
+        one from the rows WanGP recommends. Read as WanGP's own page reads it:
+        ``get_resolution_choices``, the presets its dropdown offers for the model -
+        WanGP's own list cut to the model's pixel budget and its largest sides and
+        aligned to its block, or the model's own list alone where it locks them, the
+        4K presets among them where the user's WanGP turns those on - asked with no
+        current choice, so nothing "(Current)" is added; then, from WanGP's
+        ``resolution_utils``, the rules that list was cut by (``resolution_metadata``)
+        and whether WanGP recommends each size in its default mode
+        (``assess_resolution``; for a WanGP without it, a size from the model's least
+        to its budget is). Each is handed a copy of the model's definition, so
+        nothing of WanGP's is written by asking.
+
+        None from a WanGP that hands over none of this, or cannot answer: a compose
+        never fails for it. WanGP's console says so once a model and reason, naming
+        what was missing or the type of what went wrong - never a path.
+        """
+        try:
+            definitions = self.compat.host.read_global("get_model_def")
+            offered = self.compat.host.read_global("get_resolution_choices")
+            rules = self.compat.host.read_global("resolution_utils")
+            metadata_of = getattr(rules, "resolution_metadata", None)
+            for name, found in (("get_model_def", definitions), ("get_resolution_choices", offered),
+                                ("resolution_utils.resolution_metadata", metadata_of)):
+                if not callable(found):
+                    return self._unreadable(model_type, f"WanGP hands over no {name}")
+            definition = definitions(model_type)
+            metadata = metadata_of(dict(definition))
+            choices, _current = offered("", dict(definition))
+            assess = getattr(rules, "assess_resolution", None)
+            least = metadata.get("resolution_min") or 0
+            budget = metadata.get("resolution_budget")
+            presets = []
+            for label, value in choices:
+                if callable(assess):
+                    recommended = assess(dict(definition), value).get("status") == "recommended"
+                else:
+                    size = protocol.resolution_size(value)
+                    recommended = size is not None and isinstance(budget, int) and least <= size[0] * size[1] <= budget
+                presets.append({"value": value, "label": label, "recommended": recommended})
+            table = {
+                "block": metadata.get("vae_block_size"),
+                "locked": bool(metadata.get("lock_resolutions")),
+                "max_width": metadata.get("max_width"),
+                "max_height": metadata.get("max_height"),
+                "min_pixels": least,
+                "budget": budget,
+                "presets": presets,
+            }
+        except Exception as error:  # noqa: BLE001 - a table WanGP cannot give is none, never a failed compose
+            return self._unreadable(model_type, type(error).__name__)
+        found = protocol.normalize_resolutions(table)
+        if found is None:
+            return self._unreadable(model_type, "WanGP offered no size that reads")
+        return found
+
+    def _unreadable(self, model_type: str, why: str) -> None:
+        """No table for this model: said to WanGP's console once a model and reason."""
+        if (model_type, why) not in self._unread:
+            self._unread.add((model_type, why))
+            self._note(f"resolutions: {model_type[:40]}: WanGP's table could not be read ({why})")
+        return None
 
     # -- the three sources ---------------------------------------------------
 

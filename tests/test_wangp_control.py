@@ -745,8 +745,9 @@ def file_checks(r: Results) -> None:
     r.check("the answer survives Forge's reading of it whole",
             protocol.normalize_compose_answer(answer)["missing_loras"] == ["gone.safetensors"]
             and protocol.normalize_compose_answer(answer)["source"] == protocol.BASE_FILE)
+    read = [note for note in notes if note.startswith("compose from a file:")]
     r.check("WanGP's console hears what was read, with no path and no prompt",
-            notes and "ltx2_22B_gguf" in notes[-1] and "1 LoRA(s) not here" in notes[-1]
+            len(read) == 1 and "ltx2_22B_gguf" in read[0] and "1 LoRA(s) not here" in read[0]
             and not any("harbour" in note or "outputs" in note or "gulls" in note for note in notes), str(notes))
 
     def refused(path, composer_=None):
@@ -841,6 +842,374 @@ def file_checks(r: Results) -> None:
             r.check("a compose with no reference is the model's, as before",
                     status == 200 and body.get("source") == protocol.BASE_FACTORY and body.get("model_type") == "t2v",
                     str((status, body))[:160])
+        finally:
+            surface.stop()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+class _SizesWgp:
+    """WanGP's table of resolutions as Wan2GP's main has it (``wgp.py``'s
+    ``get_resolution_choices`` and ``shared/resolutions.py``, read on 2026-12-12), in
+    small stand-ins written here, nothing of WanGP's copied.
+
+    ``get_resolution_choices(current, model_def)`` is the Resolution list: the model's own
+    list alone when it locks them; else WanGP's presets up to the model's largest budget
+    (every one of them, unfiltered by budget, while the user's WanGP turns its 4K presets
+    on), within its largest sides and at or above its least size (unless 4K is on and the
+    model is not locked), each aligned down to its block, label and all; then a
+    "(Current)" row for a size handed in that the list does not hold. ``resolution_utils``
+    says the model's default-mode budget, block and limits (``resolution_metadata``) and
+    whether a size is recommended (``assess_resolution``: not under the model's least, and
+    within any budget of its own - the tiled one too, which a model that tiles its second
+    phase may set above the default). Each writes a mark into the definition it is
+    handed, as code that wrote into it would, so a check sees whether WanGP's own
+    definition was handed over or a copy of it.
+    """
+
+    PRESETS = (("2560x1440 (16:9)", "2560x1440"), ("1920x1088 (16:9)", "1920x1088"),
+               ("1280x720 (16:9)", "1280x720"), ("720x1280 (9:16)", "720x1280"),
+               ("832x480 (16:9)", "832x480"), ("512x512 (1:1)", "512x512"))
+
+    def __init__(self, models, four_k=False, assess=True):
+        self.models, self.four_k = models, four_k
+        self.currents = []
+        self.resolution_utils = types.SimpleNamespace(resolution_metadata=self.resolution_metadata)
+        if assess:
+            self.resolution_utils.assess_resolution = self.assess_resolution
+
+    @staticmethod
+    def _sides(value):
+        width, height = value.split("x")
+        return int(width), int(height)
+
+    @staticmethod
+    def _budgets(model_def):
+        budgets = {"default": model_def.get("resolution_budget") or 1920 * 1088}
+        if model_def.get("resolution_budget_tiled"):
+            budgets["two_phases_tiled"] = model_def["resolution_budget_tiled"]
+        return budgets
+
+    def get_model_def(self, model_type):
+        return self.models.get(model_type)
+
+    def get_resolution_choices(self, current_resolution_choice, model_def=None):
+        self.currents.append(current_resolution_choice)
+        model_def["_written_by_wangp"] = True
+        block = model_def.get("vae_block_size", 16)
+        locked = bool(model_def.get("lock_resolutions"))
+        least = (model_def.get("resolution_min") or 0) if locked or not self.four_k else 0
+        ceiling = max(self._budgets(model_def).values())
+        choices = []
+        for label, value in ([tuple(pair) for pair in model_def.get("resolutions") or []] if locked else self.PRESETS):
+            width, height = self._sides(value)
+            if not locked and not self.four_k and width * height > ceiling:
+                continue
+            aligned = f"{max(block, width // block * block)}x{max(block, height // block * block)}"
+            width, height = self._sides(aligned)
+            if (width * height < least or width > (model_def.get("max_width") or width)
+                    or height > (model_def.get("max_height") or height)):
+                continue
+            choices.append((label.replace(value, aligned), aligned))
+        if current_resolution_choice and current_resolution_choice not in [value for _label, value in choices]:
+            choices.append((f"{current_resolution_choice} (Current)", current_resolution_choice))
+        return choices, current_resolution_choice or (choices[0][1] if choices else None)
+
+    def resolution_metadata(self, model_def):
+        model_def["_written_by_wangp"] = True
+        found = {"resolution_budget": self._budgets(model_def)["default"], "vae_block_size": model_def.get("vae_block_size", 16)}
+        found.update({key: model_def[key] for key in ("max_width", "max_height") if model_def.get(key) is not None})
+        if model_def.get("resolution_min") is not None:
+            found["resolution_min"] = model_def["resolution_min"]
+        if model_def.get("lock_resolutions"):
+            found.update(lock_resolutions=True, allowed_resolutions=[value for _label, value in model_def["resolutions"]])
+        return found
+
+    def assess_resolution(self, model_def, resolution, guidance_phases=1, video_prompt_type=""):
+        model_def["_written_by_wangp"] = True
+        width, height = self._sides(resolution)
+        if width * height < (model_def.get("resolution_min") or 0):
+            return {"requested": resolution, "status": "below_recommendation"}
+        within = any(width * height <= budget for budget in self._budgets(model_def).values())
+        return {"requested": resolution, "status": "recommended" if within else "above_recommendation"}
+
+    def globals_map(self, **extra):
+        found = {"get_model_def": self.get_model_def, "get_resolution_choices": self.get_resolution_choices,
+                 "resolution_utils": self.resolution_utils,
+                 "get_default_settings": lambda _model_type: {"resolution": "1000x1000", "num_inference_steps": 8}}
+        found.update(extra)
+        return found
+
+
+class _InjectedPlugin:
+    """A plugin as WanGP's plugin manager treats one (``shared/utils/plugins.py`` on
+    Wan2GP's main, read 2026-12-12): ``request_global`` records a name, and
+    ``inject_globals`` - run from ``create_ui`` with wgp.py's whole namespace, once every
+    function in it is defined - sets each requested name that namespace holds as an
+    attribute of the plugin. Nothing else is handed over, and there is no ``get_global``
+    to ask: a global the bridge did not request is a global it never sees."""
+
+    def __init__(self):
+        self.global_requests = []
+
+    def request_global(self, name):
+        if name not in self.global_requests:
+            self.global_requests.append(name)
+
+    def request_component(self, elem_id):
+        return None
+
+    def inject_globals(self, namespace):
+        for name in self.global_requests:
+            if name in namespace:
+                setattr(self, name, namespace[name])
+
+
+#: The user's LTX 2.3 Distilled, as a model whose second phase tiles: a block of 32, a
+#: default budget of 1280x720 and a tiled one of 1920x1088, sides up to 1920.
+SIZES_MODEL = "ltx2_22B_gguf"
+
+
+def _sizes_models():
+    return {
+        SIZES_MODEL: {"name": "LTX-2 2.3 Distilled GGUF", "architecture": "ltx2_22B", "vae_block_size": 32,
+                      "resolution_budget": 1280 * 720, "resolution_budget_tiled": 1920 * 1088,
+                      "max_width": 1920, "max_height": 1920},
+        "ltx_free": {"name": "A model with no limit on its sides", "vae_block_size": 32, "resolution_budget": 1280 * 720},
+        "ltx_least": {"name": "A model with a least size", "vae_block_size": 32, "resolution_budget": 1280 * 720,
+                      "resolution_min": 400_000},
+        "locked": {"name": "A model with its own sizes", "lock_resolutions": True, "resolution_min": 400_000,
+                   "resolutions": [["1024x576 (16:9)", "1024x576"], ["576x1024 (9:16)", "576x1024"],
+                                   ["640x360 (16:9)", "640x360"]]},
+    }
+
+
+def resolutions_checks(r: Results) -> None:
+    """Bridge 1.24.0: WanGP's own table of resolutions for a model, on every compose.
+
+    For SD-Neo-ModelSwitchRefiner's Conversation+ macros - "for video, has to be one of
+    wan2gp allowable resolution ... from that list of allowable, our LLM should be left to
+    decide from what is recommended". The bridge asks WanGP's Resolution list for the
+    model as the page asks it, with no current choice, and WanGP's rules whether each size
+    is recommended; it writes nothing of WanGP's, and a WanGP that cannot say gives no
+    table and never a failed compose.
+    """
+    compatibility, compose, control, _execution, _ledger, protocol = _modules()
+
+    # Through WanGP's own route for globals: only what the bridge requested is handed over.
+    models = _sizes_models()
+    wangp = _SizesWgp(models)
+    plugin = _InjectedPlugin()
+    compat = compatibility.Compatibility(host=compatibility.Host(plugin), environ={})
+    compat.declare_globals()
+    plugin.inject_globals(wangp.globals_map())
+    notes = []
+    composer = compose.Composer(compat, note=notes.append)
+    answer = composer.compose(SIZES_MODEL, "", False)
+    table = answer.get("resolutions")
+    r.check("a compose carries WanGP's table of resolutions for its model, handed over by WanGP's own route",
+            answer.get("ok") is True and isinstance(table, dict), str(table)[:200])
+    r.check("because the bridge asks WanGP for its list and its rules by name",
+            "get_resolution_choices" in plugin.global_requests and "resolution_utils" in plugin.global_requests
+            and "get_model_def" in plugin.global_requests
+            and {"get_resolution_choices", "resolution_utils"} <= set(compatibility.GLOBALS), str(plugin.global_requests))
+    r.check("the table is the model's rules and WanGP's list, in WanGP's order, its values and labels as WanGP aligned them",
+            table == {"block": 32, "locked": False, "max_width": 1920, "max_height": 1920, "min_pixels": 0,
+                      "budget": 1280 * 720,
+                      "presets": [{"value": "1920x1088", "label": "1920x1088 (16:9)", "recommended": True},
+                                  {"value": "1280x704", "label": "1280x704 (16:9)", "recommended": True},
+                                  {"value": "704x1280", "label": "704x1280 (9:16)", "recommended": True},
+                                  {"value": "832x480", "label": "832x480 (16:9)", "recommended": True},
+                                  {"value": "512x512", "label": "512x512 (1:1)", "recommended": True}]},
+            json.dumps(table))
+    r.check("a size above the default budget is recommended where WanGP's own rules recommend it (the tiled phase)",
+            (table or {}).get("presets", [{}])[0].get("recommended") is True)
+    r.check("WanGP's list was asked with no current choice, so no size the job's settings hold was added as (Current)",
+            wangp.currents == [""] and not any("Current" in preset["label"] for preset in (table or {}).get("presets", [])),
+            str(wangp.currents))
+    r.check("and nothing of WanGP's own definition was written: each rule was handed a copy",
+            all("_written_by_wangp" not in definition for definition in models.values()), str(models[SIZES_MODEL]))
+    r.check("a table read whole says nothing to WanGP's console", notes == [], str(notes))
+
+    four_k = _SizesWgp(_sizes_models(), four_k=True)
+    table = compose.Composer(_compat(four_k.globals_map())).compose("ltx_free", "", False).get("resolutions") or {}
+    r.check("with WanGP's 4K presets on, the list is what WanGP offers then, and above the model's budget is not recommended",
+            [(preset["value"], preset["recommended"]) for preset in table.get("presets", [])]
+            == [("2560x1440", False), ("1920x1088", False), ("1280x704", True), ("704x1280", True), ("832x480", True),
+                ("512x512", True)] and table.get("max_width") is None and table.get("max_height") is None,
+            json.dumps(table))
+    least = _SizesWgp(_sizes_models(), four_k=True)
+    table = compose.Composer(_compat(least.globals_map())).compose("ltx_least", "", False).get("resolutions") or {}
+    r.check("and under the model's least size is not recommended either, by WanGP's own word",
+            [(preset["value"], preset["recommended"]) for preset in table.get("presets", [])]
+            == [("2560x1440", False), ("1920x1088", False), ("1280x704", True), ("704x1280", True), ("832x480", False),
+                ("512x512", False)] and table.get("min_pixels") == 400_000, json.dumps(table))
+
+    # A WanGP whose rules say no word on a single size: recommended is within the model's
+    # least and its default budget.
+    bare = _SizesWgp(_sizes_models(), assess=False)
+    table = compose.Composer(_compat(bare.globals_map())).compose(SIZES_MODEL, "", False).get("resolutions") or {}
+    r.check("without WanGP's word on a size, recommended is at most the model's default budget",
+            [(preset["value"], preset["recommended"]) for preset in table.get("presets", [])]
+            == [("1920x1088", False), ("1280x704", True), ("704x1280", True), ("832x480", True), ("512x512", True)],
+            json.dumps(table))
+    bare = _SizesWgp(_sizes_models(), four_k=True, assess=False)
+    table = compose.Composer(_compat(bare.globals_map())).compose("ltx_least", "", False).get("resolutions") or {}
+    r.check("and at least the model's least size",
+            [(preset["value"], preset["recommended"]) for preset in table.get("presets", [])]
+            == [("2560x1440", False), ("1920x1088", False), ("1280x704", True), ("704x1280", True), ("832x480", False),
+                ("512x512", False)], json.dumps(table))
+
+    locked = _SizesWgp(_sizes_models())
+    table = compose.Composer(_compat(locked.globals_map())).compose("locked", "", False).get("resolutions") or {}
+    r.check("a model that locks its sizes offers its own list alone, and says it is locked",
+            table == {"block": 16, "locked": True, "max_width": None, "max_height": None, "min_pixels": 400_000,
+                      "budget": 1920 * 1088,
+                      "presets": [{"value": "1024x576", "label": "1024x576 (16:9)", "recommended": True},
+                                  {"value": "576x1024", "label": "576x1024 (9:16)", "recommended": True}]},
+            json.dumps(table))
+
+    # What crosses is the closed shape: the bridge reads its own table as Forge will.
+    many = _SizesWgp(_sizes_models())
+    offered = [(f"{64 + 32 * index}x512 {'w' * 50}", f"{64 + 32 * index}x512") for index in range(100)]
+    table = compose.Composer(_compat(many.globals_map(get_resolution_choices=lambda _current, _definition: (offered, None)))
+                             ).compose(SIZES_MODEL, "", False).get("resolutions") or {}
+    r.check("a list longer than a table carries is cut to its first presets, each label to one short line",
+            len(table.get("presets", [])) == protocol.MAX_RESOLUTION_PRESETS == 80
+            and table["presets"][0]["value"] == "64x512"
+            and all(len(preset["label"]) <= protocol.RESOLUTION_LABEL_MAX for preset in table["presets"]),
+            str(len(table.get("presets", []))))
+
+    # A WanGP that cannot say: no table, and never a failed compose.
+    def raising(error):
+        def call(*_args, **_kwargs):
+            raise error
+        return call
+
+    for name, globals_map, why in (
+        ("hands over no list of sizes", {key: value for key, value in _SizesWgp(_sizes_models()).globals_map().items()
+                                         if key != "get_resolution_choices"},
+         "WanGP hands over no get_resolution_choices"),
+        ("hands over no rules of sizes", {key: value for key, value in _SizesWgp(_sizes_models()).globals_map().items()
+                                          if key != "resolution_utils"},
+         "WanGP hands over no resolution_utils.resolution_metadata"),
+        ("hands over rules with nothing on a model's limits", _SizesWgp(_sizes_models()).globals_map(
+            resolution_utils=types.SimpleNamespace(assess_resolution=lambda *_a, **_k: {"status": "recommended"})),
+         "WanGP hands over no resolution_utils.resolution_metadata"),
+        ("hands over no definitions", {key: value for key, value in _SizesWgp(_sizes_models()).globals_map().items()
+                                       if key != "get_model_def"},
+         "WanGP hands over no get_model_def"),
+        ("fails to list its sizes", _SizesWgp(_sizes_models()).globals_map(
+            get_resolution_choices=raising(OSError("/home/someone/Wan2GP/resolutions.json: permission denied"))),
+         "OSError"),
+        ("fails to say its rules", _SizesWgp(_sizes_models()).globals_map(resolution_utils=types.SimpleNamespace(
+            resolution_metadata=raising(KeyError("resolution_budget")))),
+         "KeyError"),
+        ("fails to judge a size", _SizesWgp(_sizes_models()).globals_map(resolution_utils=types.SimpleNamespace(
+            resolution_metadata=_SizesWgp(_sizes_models()).resolution_metadata,
+            assess_resolution=raising(ValueError("resolution must be a positive WIDTHxHEIGHT string")))),
+         "ValueError"),
+        ("lists sizes in another shape", _SizesWgp(_sizes_models()).globals_map(
+            get_resolution_choices=lambda _current, _definition: (["1280x720", "832x480"], "1280x720")),
+         "ValueError"),
+        ("lists no size that reads", _SizesWgp(_sizes_models()).globals_map(
+            get_resolution_choices=lambda _current, _definition: ([("huge", "99999x99999"), ("tiny", "8x8")], None)),
+         "WanGP offered no size that reads"),
+    ):
+        said = []
+        found = compose.Composer(_compat(globals_map), note=said.append).compose(SIZES_MODEL, "", False)
+        r.check(f"a WanGP that {name} gives no table, and the compose still answers",
+                found.get("ok") is True and found.get("resolutions") is None and found.get("settings"),
+                str({key: found.get(key) for key in ("ok", "resolutions")})[:200])
+        r.check(f"and a WanGP that {name} says why to WanGP's console, naming the model and no path",
+                said == [f"resolutions: {SIZES_MODEL}: WanGP's table could not be read ({why})"]
+                and "/" not in said[0] and "someone" not in said[0], str(said))
+    r.check("a model WanGP has no definition of gives no table",
+            compose.Composer(_compat(_SizesWgp(_sizes_models()).globals_map()))._resolutions("a_model_never_defined") is None)
+
+    # Rules that name no budget and no block, and no word on a single size: the sizes
+    # WanGP offers are still the ones it allows, at WanGP's own default block, and none of
+    # them can be called recommended.
+    unsure = _SizesWgp(_sizes_models())
+    table = compose.Composer(_compat(unsure.globals_map(resolution_utils=types.SimpleNamespace(
+        resolution_metadata=lambda _definition: {})))).compose(SIZES_MODEL, "", False).get("resolutions")
+    r.check("rules that name no budget still give WanGP's list, at WanGP's default block, with no size recommended",
+            table == {"block": 16, "locked": False, "max_width": None, "max_height": None, "min_pixels": 0, "budget": 0,
+                      "presets": [{"value": "1920x1088", "label": "1920x1088 (16:9)", "recommended": False},
+                                  {"value": "1280x704", "label": "1280x704 (16:9)", "recommended": False},
+                                  {"value": "704x1280", "label": "704x1280 (9:16)", "recommended": False},
+                                  {"value": "832x480", "label": "832x480 (16:9)", "recommended": False},
+                                  {"value": "512x512", "label": "512x512 (1:1)", "recommended": False}]},
+            json.dumps(table))
+
+    # Once a model and reason: a model whose table fails another way is said again, and a
+    # model whose table reads again is given it.
+    flaky = _SizesWgp(_sizes_models())
+    failing = {"error": OSError("the list could not be read")}
+
+    def listing(current, definition):
+        if failing["error"] is not None:
+            raise failing["error"]
+        return flaky.get_resolution_choices(current, definition)
+
+    said = []
+    changing = compose.Composer(_compat(flaky.globals_map(get_resolution_choices=listing)), note=said.append)
+    changing.compose(SIZES_MODEL, "", False)
+    failing["error"] = KeyError("resolution_budget")
+    changing.compose(SIZES_MODEL, "", False)
+    changing.compose(SIZES_MODEL, "", False)
+    r.check("a model whose table fails another way is said again, once",
+            said == [f"resolutions: {SIZES_MODEL}: WanGP's table could not be read (OSError)",
+                     f"resolutions: {SIZES_MODEL}: WanGP's table could not be read (KeyError)"], str(said))
+    failing["error"] = None
+    r.check("and a model whose table reads again is given it, with nothing more said",
+            (changing.compose(SIZES_MODEL, "", False).get("resolutions") or {}).get("block") == 32 and len(said) == 2,
+            str(said))
+
+    said = []
+    quiet = compose.Composer(_compat({key: value for key, value in _SizesWgp(_sizes_models()).globals_map().items()
+                                      if key != "resolution_utils"}), note=said.append)
+    for model_type in (SIZES_MODEL, SIZES_MODEL, "locked", SIZES_MODEL):
+        quiet.compose(model_type, "", False)
+    r.check("WanGP's console hears it once a model, not once a compose",
+            said == [f"resolutions: {SIZES_MODEL}: WanGP's table could not be read "
+                     "(WanGP hands over no resolution_utils.resolution_metadata)",
+                     "resolutions: locked: WanGP's table could not be read "
+                     "(WanGP hands over no resolution_utils.resolution_metadata)"], str(said))
+
+    # A file's settings: the table is the file's model's.
+    files = {"harbour.mp4": FILE_CARRIED}
+    reader = _FileWgp(files, _sizes_models(), present=set(FILE_CARRIED["activated_loras"]),
+                      defaults={SIZES_MODEL: {"num_inference_steps": 30}})
+    sizes = _SizesWgp(reader.models)
+    answer = compose.Composer(_compat(dict(sizes.globals_map(), **reader.globals_map()))).compose_file("/outputs/harbour.mp4")
+    r.check("a compose from a file carries the table of the model that made the file",
+            answer.get("ok") is True and answer.get("model_type") == SIZES_MODEL
+            and (answer.get("resolutions") or {}).get("block") == 32
+            and [preset["value"] for preset in (answer.get("resolutions") or {}).get("presets", [])]
+            == ["1920x1088", "1280x704", "704x1280", "832x480", "512x512"], str(answer.get("resolutions"))[:200])
+    r.check("asked, as a page's, with no current choice", sizes.currents == [""], str(sizes.currents))
+
+    # Over the control plane, as Forge reads it.
+    scratch = tempfile.mkdtemp(prefix="minipaint-sizes-")
+    try:
+        environ = _environ(scratch, _free_port())
+        surface = control.ControlSurface(_compat(_SizesWgp(_sizes_models()).globals_map(), environ=environ),
+                                         environ=environ, note=lambda _text: None)
+        r.check("the surface opens for a model's sizes", surface.start() is True)
+        try:
+            hello = surface.hello()
+            r.check("its hello says a compose carries a model's table of resolutions, and Forge reads it",
+                    hello.get("capabilities", {}).get("resolutions") is True
+                    and protocol.normalize_control_hello(hello)["capabilities"]["resolutions"] is True,
+                    str(hello.get("capabilities")))
+            status, body = surface.dispatch(protocol.CONTROL_COMPOSE, {"model_type": SIZES_MODEL, "inherit": False})
+            crossed = protocol.normalize_compose_answer(json.loads(json.dumps(body)))
+            r.check("a compose over the control plane answers the table, and Forge reads it as it was sent",
+                    status == 200 and isinstance(body.get("resolutions"), dict)
+                    and crossed["resolutions"] == body["resolutions"]
+                    and [preset["value"] for preset in crossed["resolutions"]["presets"]][:2] == ["1920x1088", "1280x704"],
+                    str(crossed.get("resolutions"))[:200])
         finally:
             surface.stop()
     finally:
@@ -1861,8 +2230,8 @@ def session_checks(r: Results) -> None:
     bridge.resolve()
     bridge.state_keys = (compatibility.SESSION_STATE,) + tuple(k for k in bridge.state_keys if k != compatibility.SESSION_STATE)
     handshake = bridge.compat.handshake(bridge_session="s", environ=environ)
-    r.check("the handshake offers the session capability, and the bridge is 1.23.0",
-            compatibility.BRIDGE_VERSION == "1.23.0"
+    r.check("the handshake offers the session capability, and the bridge is 1.24.0",
+            compatibility.BRIDGE_VERSION == "1.24.0"
             and handshake["capabilities"].get("session") is True)
     r.check("and, from 1.11.0, says the page may be made compact under focus (LAYOUT_STATE)",
             handshake["capabilities"].get("layout_compact") is True, str(handshake["capabilities"]))
@@ -1876,8 +2245,9 @@ def session_checks(r: Results) -> None:
             handshake["capabilities"].get("theme") is True and handshake["capabilities"].get("theme_palette") is True
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
-    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video and a running task's progress among its capabilities",
-            info.get("version") == "1.23.0" and info.get("bridge_version") == "1.23.0"
+    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video, a running task's progress, a file's settings and a model's table of resolutions among its capabilities",
+            info.get("version") == "1.24.0" and info.get("bridge_version") == "1.24.0"
+            and "settings_file" in (info.get("capabilities") or []) and "resolutions" in (info.get("capabilities") or [])
             and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
             and "progress" in (info.get("capabilities") or [])
             and "studio_video" in (info.get("capabilities") or [])
@@ -2560,6 +2930,7 @@ def run() -> Results:
     identity_checks(r)
     inheritance_checks(r)
     file_checks(r)
+    resolutions_checks(r)
     manifest_shape_checks(r)
     output_path_checks(r)
     many_queued_checks(r)

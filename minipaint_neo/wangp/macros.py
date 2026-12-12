@@ -15,11 +15,20 @@ taken from the conversation. It reads this module by name, as it reads
     page's, in the four strings its tab hears it in; without one, WanGP is asked which
     model it chose last (:func:`_model_to_snapshot`). Answers
     ``{ok, code, message}`` and, when ok, ``target``, ``label``, ``family``, ``model``,
-    ``fields``, ``snapshot`` (the frozen base, the shape a job stores), and what is
+    ``fields``, ``snapshot`` (the frozen base, the shape a job stores), what is
     editable in it: ``prompt``, ``size`` and ``loras`` - each LoRA ``{name, weight,
     multiplier}``, ``multiplier`` its word of WanGP's ``loras_multipliers`` as WanGP
     reads it (a value a step, a phase or a branch: ``1,0.5;0.8``) and ``weight`` that
-    word's first number (:func:`loras_of`). Refused in a sentence otherwise.
+    word's first number (:func:`loras_of`) - and ``resolutions``, the sizes a job of
+    the model may be given (bridge 1.24.0): WanGP's own table for the model as its
+    Resolution list offers it, ``{block, locked, max_width, max_height, min_pixels,
+    budget, presets}``, each preset ``{value, label, recommended}`` in WanGP's order -
+    ``value`` ``"WIDTHxHEIGHT"``, ``recommended`` where WanGP recommends that size -
+    and ``block`` the VAE block sizes are aligned to, ``locked`` a model that allows
+    its own list alone, the two sides the largest it takes (None for no limit),
+    ``min_pixels`` and ``budget`` its least and its recommended greatest in pixels
+    (``protocol.normalize_resolutions``). None from a bridge older than 1.24.0, or a
+    WanGP that could not say. Refused in a sentence otherwise.
 
 ``snapshot_of_file(path)``
     Bridge 1.23.0: the same answer, of the settings a video or picture WanGP made
@@ -28,6 +37,7 @@ taken from the conversation. It reads this module by name, as it reads
     ``@object.info``. The file goes to the bridge as a reference note, never a path.
     Refused as ``snapshot`` is, and for a file with no settings, made with a model
     this WanGP does not have, or naming LoRAs it does not have (``SETTINGS_LORA_MISSING``).
+    Its ``resolutions`` are the file's model's, as a snapshot's are the page's model's.
 
 ``submit(macro, prompt, images=None, size=None, loras=None)``
     One server-executed job (``origin`` ``api``, never gated by the Clipboard's screens)
@@ -54,8 +64,10 @@ taken from the conversation. It reads this module by name, as it reads
     last - read from the outputs ledger, which outlives the job's two minutes in the queue.
 
 ``cancel(job_id)``
-    The queue's own cancel. A job WanGP has already taken runs on: WanGP's queue is the
-    user's too (``outbox.cancel``).
+    The queue's own cancel (``outbox.cancel``): a job still waiting is cancelled here; one
+    in WanGP's queue is taken out of it, and the one WanGP is making is stopped - that task
+    alone, by its execution id, since WanGP's queue is the user's too. (Until 2026-12-12
+    this said a job WanGP had taken ran on, which ``_cancel_server`` never did.)
 
 Nothing here logs a prompt, a path or a picture: the journal sees job ids, model types,
 codes and counts.
@@ -278,6 +290,9 @@ def snapshot(model: typing.Any = None) -> dict:
         "prompt": str(settings.get("prompt") or ""),
         "size": size_of(settings),
         "loras": loras_of(settings),
+        # WanGP's own table of sizes for the model (bridge 1.24.0), as Forge's
+        # reading of the compose answer left it; None from an older bridge.
+        "resolutions": answer.get("resolutions"),
     }
 
 
@@ -376,6 +391,9 @@ def snapshot_of_file(path: typing.Any) -> dict:
         "prompt": str(settings.get("prompt") or ""),
         "size": size_of(settings),
         "loras": loras_of(settings),
+        # WanGP's own table of sizes for the model (bridge 1.24.0), as Forge's
+        # reading of the compose answer left it; None from an older bridge.
+        "resolutions": answer.get("resolutions"),
     }
 
 

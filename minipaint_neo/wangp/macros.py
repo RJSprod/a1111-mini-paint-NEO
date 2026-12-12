@@ -54,8 +54,10 @@ taken from the conversation. It reads this module by name, as it reads
     last - read from the outputs ledger, which outlives the job's two minutes in the queue.
 
 ``cancel(job_id)``
-    The queue's own cancel. A job WanGP has already taken runs on: WanGP's queue is the
-    user's too (``outbox.cancel``).
+    The queue's own cancel (``outbox.cancel``): a job still waiting is cancelled here; one
+    in WanGP's queue is taken out of it, and the one WanGP is making is stopped - that task
+    alone, by its execution id, since WanGP's queue is the user's too. (Until 2026-12-12
+    this said a job WanGP had taken ran on, which ``_cancel_server`` never did.)
 
 Nothing here logs a prompt, a path or a picture: the journal sees job ids, model types,
 codes and counts.

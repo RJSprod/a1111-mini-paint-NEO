@@ -1420,8 +1420,11 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
   ledger (`outputs.paths_for_job`). A file is answered only when it is still on disk, is no
   link, and lies inside WanGP's outputs folder once both are followed (`path_of`'s rule).
   With no outputs folder, nothing is answered.
-- **`cancel(job_id)`** is the queue's own cancel. A job WanGP has begun runs on: WanGP's queue
-  is the user's too.
+- **`cancel(job_id)`** is the queue's own cancel (`outbox._cancel_server`): a job still waiting
+  is cancelled here; one in WanGP's queue is taken out of it, and the one WanGP is making is
+  stopped - that task alone, by its execution id, never another of WanGP's queue, which is the
+  user's too. Until 2026-12-12 this said a begun job ran on, which the code never did; the
+  sibling's Stop all videos (its docs/28 §46) cancels every one of its jobs this way.
 - **`snapshot_of_file(path)`** (since 2026-12-11, bridge 1.23.0) answers what `snapshot()`
   answers, key for key, for the settings a video or picture WanGP made carries. It is for the
   sibling's `@object.info` (its `mc_plus_objects`): a file of the user's objects folder named

@@ -1441,13 +1441,17 @@ def normalize_control_hello(raw: typing.Any) -> dict:
         # none, and every record of its reads None.
         # Bridge 1.23.0: ``capabilities.settings_file`` - a compose may name a
         # file whose own settings are the base (``settings_ref``, BASE_FILE).
+        # Bridge 1.24.0: ``capabilities.resolutions`` - a compose answer carries
+        # WanGP's own table of resolutions for its model (``normalize_resolutions``).
         "capabilities": {"hold": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("hold") is True,
                          "model": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("model") is True,
                          "validate": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("validate") is True,
                          "queue_many": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("queue_many") is True,
                          "progress": isinstance(raw.get("capabilities"), dict) and raw["capabilities"].get("progress") is True,
                          "settings_file": isinstance(raw.get("capabilities"), dict)
-                         and raw["capabilities"].get("settings_file") is True},
+                         and raw["capabilities"].get("settings_file") is True,
+                         "resolutions": isinstance(raw.get("capabilities"), dict)
+                         and raw["capabilities"].get("resolutions") is True},
         **_activity(raw),
         "hold": raw.get("hold") if raw.get("hold") in HOLD_STATES else "",
     }
@@ -1472,6 +1476,10 @@ def normalize_compose_answer(raw: typing.Any) -> dict:
         "missing_loras": [str(name)[:MAX_MISSING_LORA_NAME] for name in raw.get("missing_loras")
                           if isinstance(name, str) and name][:MAX_MISSING_LORAS]
         if isinstance(raw.get("missing_loras"), list) else [],
+        # Bridge 1.24.0: WanGP's own table of resolutions for the model
+        # (``normalize_resolutions``). None from an older bridge, from a WanGP
+        # that could not say, and on a refusal.
+        "resolutions": normalize_resolutions(raw.get("resolutions")) if ok else None,
         "code": "" if ok else _code_or(raw.get("code"), COMPOSE_UNAVAILABLE),
         "message": str(raw.get("message") or "")[:200],
     }
@@ -1480,6 +1488,102 @@ def normalize_compose_answer(raw: typing.Any) -> dict:
 #: How many missing LoRAs a compose answer names, and how long a name may be.
 MAX_MISSING_LORAS = 32
 MAX_MISSING_LORA_NAME = 200
+
+
+# -- WanGP's table of resolutions for a model (bridge 1.24.0) -----------------
+#
+# The sizes WanGP's Resolution list offers for one model - its presets cut to
+# the model's pixel budget and its largest sides and aligned to its VAE's
+# block, or the model's own list alone where it locks them - each marked where
+# WanGP recommends it, beside the rules the list was cut by. Every compose
+# answer carries it for SD-Neo-ModelSwitchRefiner's Conversation+ macros
+# (``macros.snapshot``): "for video, has to be one of wan2gp allowable
+# resolution", and that extension's model chooses a size from the recommended
+# rows alone. A closed shape: whatever cannot be read is dropped, and a table
+# with no preset that can be read is no table at all.
+
+#: How many presets a table carries, how long a label may be, and the sides a
+#: preset's value may have.
+MAX_RESOLUTION_PRESETS = 80
+RESOLUTION_LABEL_MAX = 40
+RESOLUTION_SIDE_MIN = 64
+RESOLUTION_SIDE_MAX = 8192
+#: A preset's value, ``WIDTHxHEIGHT`` as WanGP writes it.
+RESOLUTION_VALUE_RE = re.compile(r"\A([0-9]{2,5})x([0-9]{2,5})\Z")
+#: The keys of a table, and of each of its presets, closed.
+RESOLUTION_KEYS = ("block", "locked", "max_width", "max_height", "min_pixels", "budget", "presets")
+RESOLUTION_PRESET_KEYS = ("value", "label", "recommended")
+#: The block WanGP aligns a size to when a model names none (``vae_block_size``).
+RESOLUTION_BLOCK_DEFAULT = 16
+#: The largest block, side limit and pixel count a table may say. Past them a
+#: number is no number: no limit, for a side; none said, for the rest.
+RESOLUTION_BLOCK_MAX = 1024
+RESOLUTION_LIMIT_MAX = 65536
+RESOLUTION_PIXELS_MAX = RESOLUTION_SIDE_MAX * RESOLUTION_SIDE_MAX
+
+
+def _bounded_whole(value: typing.Any, low: int, high: int) -> typing.Optional[int]:
+    """A whole number in [low, high], else None. Never a bool, never a float."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if low <= value <= high else None
+
+
+def resolution_size(value: typing.Any) -> typing.Optional[typing.Tuple[int, int]]:
+    """A preset's ``WIDTHxHEIGHT`` as its two sides, each within bounds, else None."""
+    found = RESOLUTION_VALUE_RE.match(value) if isinstance(value, str) else None
+    if not found:
+        return None
+    width, height = int(found.group(1)), int(found.group(2))
+    if not (RESOLUTION_SIDE_MIN <= width <= RESOLUTION_SIDE_MAX and RESOLUTION_SIDE_MIN <= height <= RESOLUTION_SIDE_MAX):
+        return None
+    return width, height
+
+
+def normalize_resolutions(raw: typing.Any) -> typing.Optional[dict]:
+    """A model's table of resolutions as Forge will read it, or None for none.
+
+    ``presets`` are WanGP's, in WanGP's order: ``value`` a size (written again
+    from its two sides, and each size once, the first place kept), ``label``
+    one printable line of at most 40 characters (the value where WanGP gave
+    none), ``recommended`` true only when said so exactly. At most 80. ``block``
+    is the VAE block sizes are aligned to (16 when none is said), ``locked``
+    whether the model allows its own list alone, ``max_width`` and
+    ``max_height`` its largest sides (None for no limit), ``min_pixels`` and
+    ``budget`` its least and its recommended greatest size in pixels in
+    WanGP's default mode (0 when none is said). Whatever is not one of these
+    is dropped rather than guessed at, and a table with no preset left is None.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("presets"), list):
+        return None
+    presets: typing.List[dict] = []
+    seen: typing.Set[str] = set()
+    for item in raw["presets"]:
+        if len(presets) >= MAX_RESOLUTION_PRESETS:
+            break
+        size = resolution_size(item.get("value")) if isinstance(item, dict) else None
+        if size is None:
+            continue
+        value = f"{size[0]}x{size[1]}"
+        if value in seen:
+            continue
+        seen.add(value)
+        label = item.get("label") if isinstance(item.get("label"), str) else ""
+        label = "".join(character for character in label if character.isprintable() or character.isspace())
+        label = " ".join(label.split())[:RESOLUTION_LABEL_MAX].strip()
+        presets.append({"value": value, "label": label or value, "recommended": item.get("recommended") is True})
+    if not presets:
+        return None
+    block = _bounded_whole(raw.get("block"), 1, RESOLUTION_BLOCK_MAX)
+    return {
+        "block": RESOLUTION_BLOCK_DEFAULT if block is None else block,
+        "locked": raw.get("locked") is True,
+        "max_width": _bounded_whole(raw.get("max_width"), 1, RESOLUTION_LIMIT_MAX),
+        "max_height": _bounded_whole(raw.get("max_height"), 1, RESOLUTION_LIMIT_MAX),
+        "min_pixels": _bounded_whole(raw.get("min_pixels"), 0, RESOLUTION_PIXELS_MAX) or 0,
+        "budget": _bounded_whole(raw.get("budget"), 0, RESOLUTION_PIXELS_MAX) or 0,
+        "presets": presets,
+    }
 
 
 # -- the card lease: holding WanGP between tasks (bridge 1.12.0) -------------

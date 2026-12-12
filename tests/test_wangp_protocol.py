@@ -215,6 +215,152 @@ def execution_record_checks(r: Results) -> None:
                 for raw in ({}, {"capabilities": {}}, {"capabilities": {"progress": "yes"}}, {"capabilities": ["progress"]})))
 
 
+# ------------------------------------- a model's table of resolutions --
+
+#: Bridge 1.24.0: the keys of a model's table of resolutions, and of each of its
+#: presets, closed. SD-Neo-ModelSwitchRefiner's macros read them by name.
+RESOLUTION_TABLE_KEYS = ("block", "locked", "max_width", "max_height", "min_pixels", "budget", "presets")
+RESOLUTION_PRESET_KEYS = ("value", "label", "recommended")
+
+#: A table as the bridge sends one for the user's LTX 2.3 Distilled.
+RESOLUTION_TABLE = {
+    "block": 32, "locked": False, "max_width": 1920, "max_height": 1920, "min_pixels": 0, "budget": 1280 * 720,
+    "presets": [{"value": "1920x1088", "label": "1920x1088 (16:9)", "recommended": True},
+                {"value": "1280x704", "label": "1280x704 (16:9)", "recommended": True},
+                {"value": "2560x1440", "label": "2560x1440 (16:9)", "recommended": False}],
+}
+
+
+def resolutions_checks(r: Results) -> None:
+    """Bridge 1.24.0: WanGP's own table of resolutions for a model, as Forge reads it.
+
+    SD-Neo-ModelSwitchRefiner's macros keep the table and let their model choose a video's
+    size from its recommended rows alone ("for video, has to be one of wan2gp allowable
+    resolution"); a size not in it is refused there. So its shape is closed, every number
+    in it bounded, a size in it one Forge could hand WanGP, and a table with no size left
+    in it no table at all. Held for both copies, which must read one table alike.
+    """
+    plugin = bridge_module()
+    for name, module in (("Forge's copy", protocol), ("the bridge's copy", plugin)):
+        table = module.normalize_resolutions(RESOLUTION_TABLE)
+        r.check(f"{name}: a table is read whole, its keys and each preset's exactly theirs",
+                table == RESOLUTION_TABLE and tuple(table) == RESOLUTION_TABLE_KEYS == module.RESOLUTION_KEYS
+                and all(tuple(preset) == RESOLUTION_PRESET_KEYS == module.RESOLUTION_PRESET_KEYS
+                        for preset in table["presets"]), json.dumps(table))
+        r.check(f"{name}: and is a table of its own, not the one it was handed",
+                table is not RESOLUTION_TABLE and table["presets"] is not RESOLUTION_TABLE["presets"]
+                and table["presets"][0] is not RESOLUTION_TABLE["presets"][0])
+
+        def values(presets):
+            found = module.normalize_resolutions(dict(RESOLUTION_TABLE, presets=presets))
+            return None if found is None else [preset["value"] for preset in found["presets"]]
+
+        for label, given in (
+            ("a capital X", "1280X720"), ("a sign for times", "1280×720"), ("a space before", " 1280x720"),
+            ("a line ending after", "1280x720\n"), ("no height", "1280x"), ("no width", "x720"),
+            ("a side of one digit", "1280x7"), ("a side of six digits", "128000x720"),
+            ("a side under 64", "63x720"), ("a side over 8192", "8193x720"),
+            ("a height under 64", "1280x63"), ("a height over 8192", "1280x8193"), ("digits that are not ASCII", "١٢٨٠x٧٢٠"),
+            ("a number", 1280), ("nothing", None), ("a list", ["1280", "720"]),
+        ):
+            r.check(f"{name}: a value with {label} is no size, and is dropped",
+                    values([{"value": given, "label": "x"}, {"value": "832x480"}]) == ["832x480"],
+                    repr(values([{"value": given, "label": "x"}, {"value": "832x480"}])))
+        r.check(f"{name}: the smallest and largest sides are sizes",
+                values([{"value": "64x64"}, {"value": "8192x8192"}, {"value": "64x8192"}]) == ["64x64", "8192x8192", "64x8192"])
+        r.check(f"{name}: a value is written again from its two sides, and each size kept once, in its first place",
+                values([{"value": "0640x0480"}, {"value": "832x480"}, {"value": "640x480"}, {"value": "832x480"}])
+                == ["640x480", "832x480"])
+        r.check(f"{name}: a preset that is not an object is dropped, the rest kept in WanGP's order",
+                values(["1280x720", ("1280x720", "x"), 7, {"value": "720x1280"}, {"value": "1280x720"}])
+                == ["720x1280", "1280x720"])
+        r.check(f"{name}: no more presets than a table carries, the ones that do not read not counted",
+                values([{"value": "nonsense"}] * 5 + [{"value": f"{64 + index}x512"} for index in range(120)])
+                == [f"{64 + index}x512" for index in range(module.MAX_RESOLUTION_PRESETS)]
+                and module.MAX_RESOLUTION_PRESETS == 80)
+
+        def label_of(given, value="1280x720"):
+            found = module.normalize_resolutions({"presets": [{"value": value, "label": given}]})
+            return found["presets"][0]["label"]
+
+        r.check(f"{name}: a label is one printable line",
+                label_of(" 1280x720\n (16:9)\t\x1b ") == "1280x720 (16:9)", repr(label_of(" 1280x720\n (16:9)\t\x1b ")))
+        r.check(f"{name}: and at most 40 characters, with no space left at its end",
+                label_of("w" * 60) == "w" * 40 and label_of("w" * 39 + " (16:9)") == "w" * 39
+                and module.RESOLUTION_LABEL_MAX == 40)
+        r.check(f"{name}: a label that is missing, empty or not text is the size itself",
+                all(label_of(given) == "1280x720" for given in (None, "", "  \n ", 7, ["a"]))
+                and module.normalize_resolutions({"presets": [{"value": "1280x720"}]})["presets"][0]["label"] == "1280x720")
+        r.check(f"{name}: recommended only when said so exactly",
+                [module.normalize_resolutions({"presets": [{"value": "1280x720", "recommended": given}]})["presets"][0]["recommended"]
+                 for given in (True, "yes", 1, "true", None, [True])] == [True, False, False, False, False, False])
+
+        def field(key, given):
+            return module.normalize_resolutions(dict(RESOLUTION_TABLE, **{key: given}))[key]
+
+        r.check(f"{name}: the block is a whole number from 1 to 1024, else WanGP's 16",
+                [field("block", given) for given in (32, 1, 1024, 1025, 0, -32, True, 32.0, "32", None)]
+                == [32, 1, 1024, 16, 16, 16, 16, 16, 16, 16])
+        r.check(f"{name}: a model's largest side is a whole number from 1, else no limit",
+                [field("max_width", given) for given in (1920, 1, 65536, 65537, 0, -1, True, 1920.0, "1920", None)]
+                == [1920, 1, 65536, None, None, None, None, None, None, None]
+                and [field("max_height", given) for given in (1088, 0, False)] == [1088, None, None])
+        r.check(f"{name}: its least and its budget are pixels from nought, else nought",
+                [field("min_pixels", given) for given in (400_000, 0, -1, True, 4e5, "400000", None,
+                                                          module.RESOLUTION_PIXELS_MAX, module.RESOLUTION_PIXELS_MAX + 1)]
+                == [400_000, 0, 0, 0, 0, 0, 0, module.RESOLUTION_PIXELS_MAX, 0]
+                and [field("budget", given) for given in (2_088_960, 0, -1, True, 2088960.0, None,
+                                                          module.RESOLUTION_PIXELS_MAX, module.RESOLUTION_PIXELS_MAX + 1)]
+                == [2_088_960, 0, 0, 0, 0, 0, module.RESOLUTION_PIXELS_MAX, 0]
+                and module.RESOLUTION_PIXELS_MAX == 8192 * 8192)
+        r.check(f"{name}: locked only when said so exactly",
+                [field("locked", given) for given in (True, False, "yes", 1, None)] == [True, False, False, False, False])
+        r.check(f"{name}: a table that says nothing else is its presets with nothing more said",
+                module.normalize_resolutions({"presets": [{"value": "832x480", "label": "832x480 (16:9)"}]})
+                == {"block": 16, "locked": False, "max_width": None, "max_height": None, "min_pixels": 0, "budget": 0,
+                    "presets": [{"value": "832x480", "label": "832x480 (16:9)", "recommended": False}]})
+        for label, given in (("nothing", None), ("a list", [RESOLUTION_TABLE]), ("text", "1280x720"),
+                             ("a table with no presets", dict(RESOLUTION_TABLE, presets=None)),
+                             ("presets that are not a list", dict(RESOLUTION_TABLE, presets={"value": "1280x720"})),
+                             ("presets that are a number", dict(RESOLUTION_TABLE, presets=5)),
+                             ("an empty list", dict(RESOLUTION_TABLE, presets=[])),
+                             ("presets of which none reads", dict(RESOLUTION_TABLE, presets=[{"value": "8x8"}, "x"]))):
+            r.check(f"{name}: {label} is no table", module.normalize_resolutions(given) is None)
+
+        answer = {"ok": True, "settings": {"prompt": "p"}, "source": module.BASE_RECORDED, "model_type": "ltx2_22B_gguf"}
+        r.check(f"{name}: a compose answer carries its table as the table reads",
+                module.normalize_compose_answer(dict(answer, resolutions=RESOLUTION_TABLE))["resolutions"] == RESOLUTION_TABLE
+                and module.normalize_compose_answer(dict(answer, resolutions=dict(RESOLUTION_TABLE, block="32")))["resolutions"]["block"] == 16)
+        r.check(f"{name}: and none from an older bridge, or one that could not say",
+                module.normalize_compose_answer(answer)["resolutions"] is None
+                and module.normalize_compose_answer(dict(answer, resolutions={"presets": []}))["resolutions"] is None)
+        r.check(f"{name}: nor on a refusal, whatever it carried",
+                module.normalize_compose_answer({"ok": False, "code": "MODEL_UNAVAILABLE", "resolutions": RESOLUTION_TABLE})["resolutions"]
+                is None)
+
+        r.check(f"{name}: a hello that says a compose carries the table is read as saying it",
+                module.normalize_control_hello({"capabilities": {"resolutions": True}})["capabilities"]["resolutions"] is True)
+        r.check(f"{name}: and one that leaves it out, or says it any other way, as an older bridge",
+                all(module.normalize_control_hello(raw)["capabilities"]["resolutions"] is False
+                    for raw in ({}, {"capabilities": {}}, {"capabilities": {"resolutions": "yes"}},
+                                {"capabilities": ["resolutions"]}, {"capabilities": {"settings_file": True}})))
+
+    awkward = dict(RESOLUTION_TABLE, block=True, max_width=0, presets=RESOLUTION_TABLE["presets"]
+                   + [{"value": "0832x0480", "label": "  832x480\n(16:9)" + "x" * 50, "recommended": 1}, "x", {"value": "1x1"}])
+    r.check("both copies read one awkward table alike",
+            plugin.normalize_resolutions(awkward) == protocol.normalize_resolutions(awkward) is not None)
+    r.check("and bound a table alike",
+            (plugin.MAX_RESOLUTION_PRESETS, plugin.RESOLUTION_LABEL_MAX, plugin.RESOLUTION_SIDE_MIN, plugin.RESOLUTION_SIDE_MAX,
+             plugin.RESOLUTION_BLOCK_MAX, plugin.RESOLUTION_LIMIT_MAX, plugin.RESOLUTION_PIXELS_MAX)
+            == (protocol.MAX_RESOLUTION_PRESETS, protocol.RESOLUTION_LABEL_MAX, protocol.RESOLUTION_SIDE_MIN,
+                protocol.RESOLUTION_SIDE_MAX, protocol.RESOLUTION_BLOCK_MAX, protocol.RESOLUTION_LIMIT_MAX,
+                protocol.RESOLUTION_PIXELS_MAX))
+    r.check("a size's two sides are read the same by both",
+            [protocol.resolution_size(value) for value in ("1280x704", "63x720", "8192x64", "1280X704")]
+            == [plugin.resolution_size(value) for value in ("1280x704", "63x720", "8192x64", "1280X704")]
+            == [(1280, 704), None, (8192, 64), None])
+
+
 # ------------------------------------------------------------ the browser --
 
 
@@ -6703,6 +6849,7 @@ def run() -> Results:
     r = Results("wangp protocol")
     copy_checks(r)
     execution_record_checks(r)
+    resolutions_checks(r)
     queue_request_checks(r)
     browser_checks(r)
     envelope_checks(r)

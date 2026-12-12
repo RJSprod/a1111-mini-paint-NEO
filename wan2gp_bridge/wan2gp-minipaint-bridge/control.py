@@ -307,8 +307,11 @@ class ControlSurface:
             # And (1.23.0) ``settings_file``: a compose may name a file whose own
             # settings are the base (``settings_ref``), for ModelSwitchRefiner's
             # ``@object.info``.
+            # And (1.24.0) ``resolutions``: a compose answer carries WanGP's own
+            # table of resolutions for its model, for ModelSwitchRefiner's macros
+            # to choose a size from - None where this WanGP cannot say.
             "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True,
-                             "progress": True, "settings_file": True},
+                             "progress": True, "settings_file": True, "resolutions": True},
             "hold": held.get("hold") or protocol.HOLD_NONE,
             **activity,
         }

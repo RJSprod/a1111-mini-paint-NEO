@@ -1332,7 +1332,7 @@ in **`minipaint_neo/wangp/macros.py`**. The sibling reads that module by name (i
 loaded, `VERSION` is 1 and all five are functions. Every answer carries `version`.
 
 - **`snapshot(model=None)`** answers
-  `{ok, version, code, message, target, label, family, model, fields, snapshot, prompt, size, loras}`.
+  `{ok, version, code, message, target, label, family, model, fields, snapshot, prompt, size, loras, resolutions}`.
   - `model` is the model WanGP's page is on, in the four strings the tab hears it in
     (`minipaintWanGP.capabilities().model`: `type`, `label`, `family`, `architecture`), as
     the Clipboard hands its own to the readiness route. The sibling's page sends it with
@@ -1364,6 +1364,41 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
     number, kept for a caller that reads only that. Since 2026-12-10, at the user's word ("the
     macro are not supporting phases that have different values for each step. I need that");
     until then every LoRA came back as its first number.
+  - `resolutions` (since 2026-12-12, bridge 1.24.0) is WanGP's own table of sizes for the
+    model: the sizes a video of it may be made at, and which of them WanGP recommends. The
+    sibling keeps it on each WanGP macro and lets its model choose a video's size from the
+    recommended rows alone, at the user's word: "for video, has to be one of wan2gp allowable
+    resolution ... from that list of allowable, our LLM should be left to decide from what is
+    recommended". It is `{block, locked, max_width, max_height, min_pixels, budget, presets}`,
+    each preset `{value, label, recommended}`, in WanGP's order:
+    - `presets` are what WanGP's Resolution list offers for the model, asked as WanGP's page
+      asks it (`get_resolution_choices`) but with no current choice, so no `(Current)` row is
+      added for the size the settings hold. That is WanGP's presets up to the model's largest
+      budget and at or above its least size; or every preset, the 4K ones too, where the
+      user's WanGP turns its 4K presets on; or the model's own list alone, at or above its
+      least size, where it locks its sizes - each within the model's largest sides and aligned
+      to its block. `value` is `"WIDTHxHEIGHT"`, `label` WanGP's own on one line of at most
+      40 characters, and `recommended` is true where WanGP's `assess_resolution` says
+      `recommended`: within one of the model's budgets (its tiled second phase's included)
+      and not under its least size. Behind a WanGP without `assess_resolution`, a size from
+      `min_pixels` to `budget` is the recommended one. At most 80 presets.
+    - `block` is the VAE block sizes are aligned to (16 where WanGP names none), `locked` a
+      model that allows its own list alone, `max_width` and `max_height` its largest sides
+      (`None` for no limit), and `min_pixels` and `budget` its least size and its recommended
+      greatest in WanGP's default mode, in pixels (0 where WanGP names none). They are
+      WanGP's `resolution_metadata`.
+    - It is `None` from a bridge older than 1.24.0 (its hello has no
+      `capabilities.resolutions`) and from a WanGP that hands over none of this or cannot
+      answer. A compose never fails for it: WanGP's console says why, once a model and reason
+      (`resolutions:` lines, never a path).
+    - It rides beside the frozen base, never in what a job stores. `submit` does not check a
+      size against it; WanGP's own check of the job judges the size, as it judges any.
+    - Its shape is held closed by `protocol.normalize_resolutions`, in both copies: a value
+      that is not two whole sides from 64 to 8192 is dropped, each size is kept once, and a
+      table with no size left is `None`.
+    - It was read against Wan2GP's main on 2026-12-12 (`wgp.py`'s `get_resolution_choices`
+      and `get_model_def`, and `shared/resolutions.py`, which wgp.py imports as
+      `resolution_utils`) and run only against a stand-in of them, never the user's WanGP.
   - The sibling's page has WanGP save its form first (`minipaintWanGP.saveForSend`).
   - Refused in a sentence, with the readiness answer's own code, otherwise.
 - **`submit(macro, prompt, images=None, size=None, loras=None)`** makes one job.
@@ -1445,6 +1480,8 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
     (`compose.Composer.compose_file`, source `settings_file`). A file with no settings, made
     with a model this WanGP does not have, or gone since, is refused in a sentence.
   - The file's model must pass the Clipboard's readiness, fresh, as a snapshot's does.
+  - Its `resolutions` are the table of the file's model, read as a snapshot's are
+    (bridge 1.24.0; `None` from an older bridge).
   - Every LoRA the file was made with must be in the model's folder: the bridge names those
     that are not (`missing_loras`), and the snapshot is refused with
     `SETTINGS_LORA_MISSING` and a sentence naming them, at the user's word ("If a macro from

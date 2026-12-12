@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
-BRIDGE_VERSION = "1.23.0"
+BRIDGE_VERSION = "1.24.0"
 
 #: The early filter, and only the early filter. Section 14.2: a version string
 #: alone never proves compatibility - functional resolution does - but a build
@@ -417,6 +417,13 @@ GLOBALS: typing.Tuple[str, ...] = (
     # names the pictures, videos and sounds a task is given by, which a file
     # records as paths on the machine that made it - left out of the base.
     "ATTACHMENT_KEYS",
+    # Bridge 1.24.0, a model's table of resolutions on every compose answer:
+    # what WanGP's Resolution list offers for a model (``get_resolution_choices``,
+    # which ``get_model_def`` above feeds), and WanGP's module of resolution
+    # rules, imported in wgp.py as ``resolution_utils`` - the model's budget,
+    # sides and block (``resolution_metadata``) and whether WanGP recommends a
+    # size (``assess_resolution``). Read, never written; see ``compose``.
+    "get_resolution_choices", "resolution_utils",
 )
 
 #: The exact Wan2GP revision the protocol-6 control plane was proven against.

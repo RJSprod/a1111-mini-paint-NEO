@@ -48,10 +48,13 @@ LTX = {"type": "ltx2_22B_distilled", "label": "LTX 2.3 Distilled", "family": "lt
 
 
 class Child:
-    """The WanGP child's control surface: compose and validate."""
+    """The WanGP child's control surface: compose and validate. ``resolutions`` is the
+    table of sizes a bridge from 1.24.0 sends with every compose; none, as an older
+    bridge sends none, unless one is given."""
 
-    def __init__(self, valid=True, error="", compose_ok=True):
+    def __init__(self, valid=True, error="", compose_ok=True, resolutions=None):
         self.valid, self.error, self.compose_ok = valid, error, compose_ok
+        self.resolutions = resolutions
         self.asked = []
 
     def __call__(self, operation, payload):
@@ -59,9 +62,12 @@ class Child:
         if operation == protocol.CONTROL_COMPOSE:
             if not self.compose_ok:
                 return 200, {"ok": True, "settings": {}, "code": "COMPOSE_UNAVAILABLE"}
-            return 200, {"ok": True, "settings": dict(SETTINGS), "source": protocol.BASE_RECORDED,
-                         "model_type": payload.get("model_type") or LTX["type"], "wan2gp_version": "v19",
-                         "residency_key": "k", "model": dict(LTX)}
+            answer = {"ok": True, "settings": dict(SETTINGS), "source": protocol.BASE_RECORDED,
+                      "model_type": payload.get("model_type") or LTX["type"], "wan2gp_version": "v19",
+                      "residency_key": "k", "model": dict(LTX)}
+            if self.resolutions is not None:
+                answer["resolutions"] = json.loads(json.dumps(self.resolutions))
+            return 200, answer
         if operation == protocol.CONTROL_VALIDATE:
             return 200, {"ok": True, "checked": True, "valid": self.valid, "error": self.error}
         return 404, {"ok": False, "code": "REQUEST_INVALID"}
@@ -148,9 +154,12 @@ class Reader(WanGP):
                 self.notes.append(None)
             if self.refusal:
                 return 409, {"ok": False, "code": self.refusal, "message": "the file the reference names could not be read"}
-            return 200, {"ok": True, "settings": dict(FILE_SETTINGS), "source": protocol.BASE_FILE,
-                         "model_type": GGUF, "wan2gp_version": "v19", "residency_key": "k",
-                         "model": dict(LTX, type=GGUF), "missing_loras": list(self.missing)}
+            answer = {"ok": True, "settings": dict(FILE_SETTINGS), "source": protocol.BASE_FILE,
+                      "model_type": GGUF, "wan2gp_version": "v19", "residency_key": "k",
+                      "model": dict(LTX, type=GGUF), "missing_loras": list(self.missing)}
+            if self.resolutions is not None:
+                answer["resolutions"] = json.loads(json.dumps(self.resolutions))
+            return 200, answer
         return super().__call__(operation, payload)
 
     def references(self):
@@ -958,6 +967,85 @@ def file_checks(r: Results, scratch) -> None:
             str(lines))
 
 
+#: A table of sizes as a bridge from 1.24.0 sends one for LTX 2.3 Distilled: WanGP's
+#: presets for the model in WanGP's order, with the model's block, sides and budget - and,
+#: as no WanGP writes but a reading must survive, a size twice and a label too long.
+SIZES = {
+    "block": 32, "locked": False, "max_width": 1920, "max_height": 1920, "min_pixels": 0, "budget": 1280 * 720,
+    "presets": [{"value": "1920x1088", "label": "1920x1088 (16:9)", "recommended": True},
+                {"value": "1280x704", "label": "1280x704 (16:9), the label of a preset that runs on", "recommended": True},
+                {"value": "1920x1088", "label": "1920x1088 again", "recommended": False},
+                {"value": "2560x1440", "label": "2560x1440 (16:9)", "recommended": False}],
+}
+#: Every key a snapshot answers when it is taken, closed: ModelSwitchRefiner reads them
+#: by name, and one that goes missing leaves its macros without it with nothing said.
+SNAPSHOT_KEYS = {"ok", "version", "code", "message", "target", "label", "family", "model", "fields", "snapshot",
+                 "prompt", "size", "loras", "resolutions"}
+
+
+def resolution_checks(r: Results, scratch) -> None:
+    """Bridge 1.24.0: a snapshot carries WanGP's own table of sizes for its model.
+
+    ModelSwitchRefiner keeps it on each WanGP macro and lets its model choose a video's
+    size from the recommended rows alone - "for video, has to be one of wan2gp allowable
+    resolution ... from that list of allowable, our LLM should be left to decide from what
+    is recommended" - and refuses a size that is not in it. This side carries what the
+    bridge answered, as Forge's reading of the compose answer left it, and None from an
+    older bridge: never a table of its own making.
+    """
+    setup(scratch)
+    wanted = protocol.normalize_resolutions(SIZES)
+
+    def snapshot_with(child):
+        control.use_transport(child)
+        try:
+            return macros.snapshot()
+        finally:
+            control.use_transport(None)
+
+    answer = snapshot_with(Child(resolutions=SIZES))
+    r.check("a snapshot carries WanGP's table of sizes for its model, as Forge's reading of the compose answer left it",
+            answer["ok"] and wanted is not None and answer["resolutions"] == wanted
+            and [preset["value"] for preset in answer["resolutions"]["presets"]] == ["1920x1088", "1280x704", "2560x1440"]
+            and [preset["recommended"] for preset in answer["resolutions"]["presets"]] == [True, True, False]
+            and len(answer["resolutions"]["presets"][1]["label"]) == protocol.RESOLUTION_LABEL_MAX,
+            json.dumps(answer.get("resolutions")))
+    r.check("with the model's rules beside the sizes: its block, its sides, its least and its budget",
+            {key: answer["resolutions"][key] for key in ("block", "locked", "max_width", "max_height", "min_pixels", "budget")}
+            == {"block": 32, "locked": False, "max_width": 1920, "max_height": 1920, "min_pixels": 0, "budget": 1280 * 720})
+    r.check("a snapshot answers exactly its keys, the table among them, and its version is still 1",
+            set(answer) == SNAPSHOT_KEYS and answer["version"] == macros.VERSION == 1, str(sorted(answer)))
+    older = snapshot_with(Child())
+    r.check("a bridge older than 1.24.0 sends no table, and the snapshot says None rather than one of its own",
+            older["ok"] and older["resolutions"] is None and set(older) == SNAPSHOT_KEYS, str(older.get("resolutions")))
+    unread = snapshot_with(Child(resolutions={"presets": [{"value": "8x8", "label": "too small"}], "budget": 1}))
+    r.check("and a table with no size Forge could hand WanGP is no table either",
+            unread["ok"] and unread["resolutions"] is None, str(unread.get("resolutions")))
+    r.check("the table rides beside the frozen base, never in what a job stores",
+            "resolutions" not in answer["snapshot"] and "resolutions" not in answer["snapshot"]["settings"],
+            str(sorted(answer["snapshot"])))
+
+    # A file's settings: the table of the model that made the file.
+    wangp_config.use_config_dir(pathlib.Path(scratch) / "wangp")
+    folder = pathlib.Path(scratch) / "objects"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = folder / "harbour at dusk.mp4"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+    def file_with(reader):
+        control.use_transport(reader)
+        try:
+            return macros.snapshot_of_file(video)
+        finally:
+            control.use_transport(None)
+
+    found = file_with(Reader(resolutions=SIZES))
+    r.check("a file's snapshot carries the table of the file's model, read the same way",
+            found["ok"] and found["resolutions"] == wanted and set(found) == SNAPSHOT_KEYS, str(found.get("resolutions"))[:200])
+    found = file_with(Reader())
+    r.check("and None from a bridge that sent none", found["ok"] and found["resolutions"] is None, str(found.get("resolutions")))
+
+
 def quiet_checks(r: Results, scratch) -> None:
     setup(scratch)
     lines = []
@@ -991,6 +1079,7 @@ def run() -> Results:
             status_checks(r, str(pathlib.Path(scratch) / "status"))
             progress_checks(r, str(pathlib.Path(scratch) / "progress"))
             file_checks(r, str(pathlib.Path(scratch) / "file"))
+            resolution_checks(r, str(pathlib.Path(scratch) / "sizes"))
             quiet_checks(r, str(pathlib.Path(scratch) / "quiet"))
         finally:
             control.use_transport(None)

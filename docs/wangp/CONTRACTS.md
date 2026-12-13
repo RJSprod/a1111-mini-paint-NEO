@@ -1409,6 +1409,12 @@ loaded, `VERSION` is 1 and all five are functions. Every answer carries `version
     from them (its `mc_plus_macros.wangp_sheet`). WanGP's own check judges the changed
     settings as it judges any; a check here that the snapshot is the one `snapshot()`
     answered would refuse every run the user asked to change.
+  - But for WanGP's own form state, which no task carries (2026-12-13): the LoRA-preset box's
+    memory WanGP records with its form (`lset_name`, `lset_filter`, `lset_picks`) is taken out
+    of every snapshot and of every task Forge's control plane checks or submits
+    (`control.FORM_STATE_KEYS`), as WanGP's own Generate takes it out, because Wan2GP from
+    v21.10 refuses a task that carries `lset_picks` ("Unknown setting: lset_picks"). A macro
+    snapshotted before still holds them, and is sent without them.
   - The size goes in as `resolution`, and the LoRAs as `activated_loras` and
     `loras_multipliers`, on a copy of the frozen base (`settings_for`); the base is never
     changed.

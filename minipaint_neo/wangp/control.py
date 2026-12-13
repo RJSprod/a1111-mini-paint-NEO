@@ -93,6 +93,27 @@ _last: typing.Dict[str, typing.Any] = {"at": 0.0, "hello": None}
 #: short enough that a stale card state is never presented as current.
 HELLO_TTL = 15.0
 
+#: WanGP's memory of its own LoRA-preset box, which its page saves with the
+#: form and which is no setting a generation reads: ``lset_name``, the preset
+#: chosen, ``lset_filter``, the list it was chosen from, and ``lset_picks``,
+#: the preset last chosen in each list (``prepare_inputs_dict`` for the target
+#: ``state``, the record a compose reads). WanGP's own Generate takes all three
+#: out before it queues anything (``process_prompt_and_add_tasks``), and since
+#: Wan2GP v21.10 (``shared/utils/setting_names.py``) every task's names are
+#: checked and ``lset_picks`` is refused: "Unknown setting: lset_picks.
+#: Model-specific options belong in custom_settings." - every job composed from
+#: a form WanGP had saved, a macro of SD-Neo-ModelSwitchRefiner's among them.
+#: So no settings Forge hands WanGP carry them, whatever they were composed
+#: from: a compose's answer, a macro frozen before this was written, a job
+#: stored before it (``task_settings``).
+FORM_STATE_KEYS = ("lset_name", "lset_filter", "lset_picks")
+
+
+def task_settings(settings: typing.Optional[typing.Mapping[str, typing.Any]]) -> typing.Dict[str, typing.Any]:
+    """A copy of ``settings`` without WanGP's form state (``FORM_STATE_KEYS``);
+    the caller's own mapping is left as it was."""
+    return {key: value for key, value in dict(settings or {}).items() if key not in FORM_STATE_KEYS}
+
 
 def use_transport(transport: typing.Optional[typing.Callable[..., typing.Tuple[int, dict]]]) -> None:
     """Test seam: answer control calls without a socket. None restores it."""
@@ -236,8 +257,9 @@ def compose(
                                               "inherit": bool(inherit)}
     if settings_ref:
         payload["settings_ref"] = settings_ref
-    answer = call(protocol.CONTROL_COMPOSE, payload, timeout)
-    return protocol.normalize_compose_answer(answer)
+    answer = protocol.normalize_compose_answer(call(protocol.CONTROL_COMPOSE, payload, timeout))
+    answer["settings"] = task_settings(answer["settings"])
+    return answer
 
 
 def submit(
@@ -257,7 +279,7 @@ def submit(
     """
     payload: typing.Dict[str, typing.Any] = {
         "execution_id": execution_id,
-        "settings": dict(settings),
+        "settings": task_settings(settings),
         "media": dict(media or {}),
         "model_type": model_type,
         "priority": bool(priority),
@@ -380,7 +402,7 @@ def validate(
     """
     payload: typing.Dict[str, typing.Any] = {
         "execution_id": execution_id,
-        "settings": dict(settings),
+        "settings": task_settings(settings),
         "media": dict(media or {}),
         "model_type": model_type,
     }
@@ -461,9 +483,9 @@ def why_not() -> str:
 
 
 __all__ = [
-    "CALL_TIMEOUT", "COMPOSE_TIMEOUT", "CONNECT_TIMEOUT", "FLUSH_TIMEOUT", "HOLD_TIMEOUT", "LOOPBACK", "MODEL_TIMEOUT",
-    "VALIDATE_TIMEOUT",
+    "CALL_TIMEOUT", "COMPOSE_TIMEOUT", "CONNECT_TIMEOUT", "FLUSH_TIMEOUT", "FORM_STATE_KEYS", "HOLD_TIMEOUT", "LOOPBACK",
+    "MODEL_TIMEOUT", "VALIDATE_TIMEOUT",
     "HELLO_TTL", "available", "call", "can_check_models", "can_hold", "can_validate", "cancel", "compose", "flush",
     "forget", "hello", "hold", "last_hello", "model", "reset_for_tests", "executable_ever", "resume", "status", "submit",
-    "use_transport", "validate", "why_not",
+    "task_settings", "use_transport", "validate", "why_not",
 ]

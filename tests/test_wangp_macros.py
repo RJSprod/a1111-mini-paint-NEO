@@ -52,9 +52,12 @@ class Child:
     table of sizes a bridge from 1.24.0 sends with every compose; none, as an older
     bridge sends none, unless one is given."""
 
-    def __init__(self, valid=True, error="", compose_ok=True, resolutions=None):
+    def __init__(self, valid=True, error="", compose_ok=True, resolutions=None, form_state=None):
         self.valid, self.error, self.compose_ok = valid, error, compose_ok
         self.resolutions = resolutions
+        #: What WanGP's recorded form carries beside the settings: its LoRA-preset box's
+        #: memory (``prepare_inputs_dict`` for the target ``state``).
+        self.form_state = dict(form_state or {})
         self.asked = []
 
     def __call__(self, operation, payload):
@@ -62,7 +65,7 @@ class Child:
         if operation == protocol.CONTROL_COMPOSE:
             if not self.compose_ok:
                 return 200, {"ok": True, "settings": {}, "code": "COMPOSE_UNAVAILABLE"}
-            answer = {"ok": True, "settings": dict(SETTINGS), "source": protocol.BASE_RECORDED,
+            answer = {"ok": True, "settings": dict(SETTINGS, **self.form_state), "source": protocol.BASE_RECORDED,
                       "model_type": payload.get("model_type") or LTX["type"], "wan2gp_version": "v19",
                       "residency_key": "k", "model": dict(LTX)}
             if self.resolutions is not None:
@@ -389,6 +392,13 @@ def snapshot_checks(r: Results) -> None:
     composed = [payload for operation, payload in child.asked if operation == protocol.CONTROL_COMPOSE]
     r.check("the settings were read inheriting the committed form",
             len(composed) == 1 and composed[0].get("inherit") is True, str(child.operations()))
+    control.use_transport(Child(form_state={"lset_name": "", "lset_filter": "user", "lset_picks": {"user": "a preset"}}))
+    try:
+        kept = macros.snapshot()
+    finally:
+        control.use_transport(None)
+    r.check("a snapshot keeps none of WanGP's LoRA-preset memory, which WanGP since v21.10 refuses in a task",
+            kept["ok"] and kept["snapshot"]["settings"] == SETTINGS, str(sorted(kept["snapshot"]["settings"])))
     control.use_transport(Child(compose_ok=False))
     try:
         answer = macros.snapshot()

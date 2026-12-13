@@ -1526,6 +1526,118 @@ def press_check_checks(r: Results, clock) -> None:
         _restore(monkey)
 
 
+#: What WanGP's page saves with its form beside the settings (``prepare_inputs_dict``
+#: for the target ``state``, the record a press composes from): its LoRA-preset
+#: box's memory, which WanGP's own Generate takes out before it queues anything.
+FORM_STATE = {"lset_name": "", "lset_filter": "user", "lset_picks": {"user": "portrait preset"}}
+#: What Wan2GP from v21.10 says of a task that carries ``lset_picks``
+#: (``shared/utils/setting_names.py``, ``settings_error``).
+UNKNOWN_PICKS = "Unknown setting: lset_picks. Model-specific options belong in custom_settings."
+
+
+class StrictChild(FakeChild):
+    """A WanGP from v21.10 on: the form it has recorded carries its preset box's
+    memory, and its check of a task's setting names refuses ``lset_picks`` - at the
+    press, and again when its queue loads the task (``validate_task`` both times)."""
+
+    def __init__(self, clock):
+        super().__init__(clock)
+        self.form.update(json.loads(json.dumps(FORM_STATE)))
+
+    def __call__(self, operation, payload):
+        if operation in (wire.CONTROL_VALIDATE, wire.CONTROL_SUBMIT) and "lset_picks" in (payload.get("settings") or {}):
+            if operation == wire.CONTROL_VALIDATE:
+                self.validations.append(dict(payload, jobs_stored=len(outbox.jobs())))
+                return 200, {"ok": True, "checked": True, "valid": False, "error": UNKNOWN_PICKS}
+            return 409, {"ok": False, "code": wire.EXECUTION_REFUSED, "message": UNKNOWN_PICKS}
+        return super().__call__(operation, payload)
+
+
+def _raw(job_id):
+    """A job as the outbox keeps it, its settings included (``outbox.get`` hands a
+    screen no settings)."""
+    with outbox._lock:  # noqa: SLF001
+        return next((job for job in outbox._load() if job["job_id"] == job_id), {})  # noqa: SLF001
+
+
+def form_state_checks(r: Results, clock) -> None:
+    """WanGP's preset box's memory never reaches WanGP in a task.
+
+    Since Wan2GP v21.10 WanGP checks the names of every task's settings, and the
+    form it records - what a press composes from - carries ``lset_picks``, which
+    that check refuses: the user's LTX 2.5 macro was refused at its press on
+    2026-12-13 with "Unknown setting: lset_picks", and so was every Clipboard press
+    on such a WanGP. WanGP's own Generate takes the three keys out
+    (``process_prompt_and_add_tasks``), and so does Forge's control plane now,
+    whatever a task was composed from (``control.FORM_STATE_KEYS``).
+    """
+    _setup(clock)
+    runtime = FakeRuntime()
+    runtime.state = FakeRuntime.READY
+    runtime.instance_id = "child-one"
+    child = StrictChild(clock)
+    monkey = []
+    _install(monkey, runtime)
+    try:
+        control.use_transport(child)
+        try:
+            job = outbox.submit(_request(prompt="a harbour at dusk"), PAGE, settings_flush=wire.FLUSH_COMMITTED)
+        except IntegrationError as error:
+            job = {"job_id": "", "refused": (error.code, error.detail)}
+
+        def state():
+            return (outbox.get(job["job_id"]) or {}).get("state", "") if job["job_id"] else ""
+
+        asked = (child.validations[-1] if child.validations else {}).get("settings") or {}
+        r.check("a press on a WanGP whose recorded form carries its preset box's memory is taken, not refused",
+                state() == outbox.ADMITTED and len(child.validations) == 1, str((job, state())))
+        r.check("WanGP's check was asked about the form without that memory, and with the rest of it",
+                not set(FORM_STATE) & set(asked) and asked.get("steps") == 30, str(sorted(asked)))
+        frozen = (_raw(job["job_id"]).get("snapshot") or {}).get("settings") or {}
+        r.check("and the settings frozen at the press carry none of it",
+                frozen.get("steps") == 30 and not set(FORM_STATE) & set(frozen), str(sorted(frozen)))
+        _run(child, runtime)
+        sent = (child.submissions[-1] if child.submissions else {}).get("settings") or {}
+        r.check("its turn hands WanGP's queue the task without it, and WanGP takes it",
+                len(child.submissions) == 1 and sent.get("steps") == 30 and not set(FORM_STATE) & set(sent)
+                and state() in (outbox.SUBMITTING_WANGP, outbox.GENERATION_WAITING),
+                str((sorted(sent), state())))
+        if state():
+            child.finish(outbox.get(job["job_id"])["execution_id"])
+            _run(child, runtime)
+
+        # A macro frozen before this: its settings still carry the memory, as every
+        # snapshot ModelSwitchRefiner kept until now does.
+        control.use_transport(child)
+        kept = dict(child.form, steps=12)
+        snapshot = {"settings": kept, "source": wire.BASE_RECORDED, "model_type": "t2v"}
+        try:
+            old = outbox.submit({"request_id": "1" * 32, "prompt": "the old macro"}, PAGE, origin=outbox.ORIGIN_API,
+                                enhance=False, require_ready=False, executor=outbox.EXECUTOR_SERVER, settings=snapshot)
+        except IntegrationError as error:
+            old = {"state": "", "refused": (error.code, error.detail)}
+        asked = (child.validations[-1] if child.validations else {}).get("settings") or {}
+        r.check("a job given settings frozen before this is taken: WanGP's check is asked without the memory",
+                old["state"] == outbox.ADMITTED and asked.get("steps") == 12 and not set(FORM_STATE) & set(asked),
+                str((old, sorted(asked))))
+        r.check("and the settings it was handed are left as they were",
+                set(FORM_STATE) <= set(snapshot["settings"]) and snapshot["settings"]["lset_picks"] == FORM_STATE["lset_picks"],
+                str(sorted(snapshot["settings"])))
+        _run(child, runtime)
+        sent = (child.submissions[-1] if child.submissions else {}).get("settings") or {}
+        r.check("its turn hands WanGP's queue those settings without the memory, all the rest as frozen",
+                len(child.submissions) == 2 and sent.get("steps") == 12 and not set(FORM_STATE) & set(sent)
+                and {key: value for key, value in kept.items() if key not in FORM_STATE} == sent,
+                str(sorted(sent)))
+        given = {"steps": 4, **json.loads(json.dumps(FORM_STATE))}
+        left = control.task_settings(given)
+        r.check("the control plane's copy leaves the caller's own settings as they were",
+                left == {"steps": 4} and given == {"steps": 4, **FORM_STATE} and left is not given, str((left, given)))
+    finally:
+        control.use_transport(None)
+        _restore(monkey)
+
+
 def flush_attribution_checks(r: Results, clock) -> None:
     """"What you were looking at" and "what WanGP had recorded" are different.
 
@@ -1803,6 +1915,7 @@ def run() -> Results:
     flush_attribution_checks(r, clock)
     press_freeze_checks(r, clock)
     press_check_checks(r, clock)
+    form_state_checks(r, clock)
     privacy_checks(r, clock)
     migration_checks(r, clock)
     enhanced_checks(r, clock)

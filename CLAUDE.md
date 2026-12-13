@@ -473,6 +473,22 @@ the press) has to happen before `outbox._store`, never after it on the stored
 job: the first build froze the settings onto a job already stored, and the
 executor could compose it at its turn while the press was still asking.
 
+**WanGP checks the names of a task's settings, and its own form carries one it refuses.**
+Since Wan2GP v21.10 (`shared/utils/setting_names.py`, `settings_error`) every task's setting
+names are checked against WanGP's catalog and the keys that travel with settings, at the press
+(`validate_task`) and when its queue loads the task, and a name it does not know refuses the
+task. The form WanGP records for a model - what every compose that inherits the form reads -
+carries its LoRA-preset box's memory beside the settings (`prepare_inputs_dict` for the target
+`state`: `lset_name`, `lset_filter`, `lset_picks`), and the check refuses `lset_picks`: on
+2026-12-13 a Conversation+ macro of the user's LTX 2.5 was refused at its press with *Unknown
+setting: lset_picks. Model-specific options belong in custom_settings.*, and so was every job
+composed from WanGP's recorded form. WanGP's own Generate takes the three out before it queues
+anything (`process_prompt_and_add_tasks`); Forge's control plane does now, from every compose's
+answer and every task it validates or submits (`control.FORM_STATE_KEYS`, `task_settings`), so
+a macro frozen before is sent clean with no bridge to reinstall. A key WanGP's form gains later
+that the check refuses will read the same way, named in the check's sentence; the tuple is where
+it goes. `form_state_checks` in `tests/test_clipboard_executor.py` stands in for v21.10's check.
+
 **The heartbeat cannot see WanGP's own connection.** `PING` is answered by the
 script in the WanGP document itself, on the spot and never through Gradio, and
 that document shares this page's thread: silence means no document there able
@@ -1080,4 +1096,8 @@ snapshot of a file` line are the first things to look at, then whether the hello
 `shared/resolutions.py`) and run only against a stand-in of them: if WanGP macros offer no
 sizes, whether the hello said `resolutions` (a bridge to reinstall) is the first thing to look
 at, then WanGP's console's `resolutions:` line, which says once a model why WanGP's table could
-not be read.
+not be read. The form state taken out of every task (2026-12-13, `control.FORM_STATE_KEYS`) was
+read against Wan2GP's main at v21.21 and run only against a stand-in of its check of setting
+names, never the user's WanGP: if a press or a macro is still refused with *Unknown setting:
+...*, the name in WanGP's sentence is the first thing to look at - more of WanGP's form state is
+added to that tuple; a setting WanGP renamed is not.

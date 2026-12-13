@@ -350,6 +350,19 @@ the check - is no longer a minute's silence: the tracker reads WanGP's
 next look with `WANGP_VALIDATION_REFUSED` and WanGP's own reason
 (`admission.refusal_reason`).
 
+**What a task carries of WanGP's form.** The form WanGP records carries, beside
+the settings, its LoRA-preset box's memory - `lset_name`, `lset_filter`,
+`lset_picks` - which WanGP's own Generate takes out before it queues anything.
+Since Wan2GP v21.10 the check above, and the queue's own load, refuse a task
+whose setting names WanGP does not know, `lset_picks` among them (*Unknown
+setting: lset_picks. Model-specific options belong in custom_settings.*), so
+from that WanGP until 2026-12-13 every job composed from a recorded form was
+refused at its press. Forge's control plane takes the three out of every
+compose's answer and of every task it checks or submits
+(`control.FORM_STATE_KEYS`, `task_settings`): a snapshot frozen before - a
+Conversation+ macro - is sent without them too, and no bridge is reinstalled
+for it.
+
 ### Flushing: the settings that were on screen
 
 The recorded form is only written when the user *commits* one. Wan2GP fires
@@ -651,6 +664,14 @@ inference and is now a citation:
 | the `load_queue_trigger` command holds the service's generation lock for the run it starts | `shared/deepy/service.py` (`_run_generation_command`), `shared/deepy/hybrid.py` (`_process_inline_queue` joins the worker) |
 | *Load Settings From Media File* runs `validate_wizard_prompt -> save_inputs -> load_settings_from_file`, whose outputs are `refresh_form_trigger` (same model) and `model_choice_target` (`model|time`, another) | `wgp.py`, `settings_file.upload` and `load_settings_from_file` |
 | a video's settings are read only from `.mp4`, `.mkv` and `.mov`, a picture's from its own metadata | `wgp.py`, `get_settings_from_file` |
+
+**Read at source for the form's preset memory, against Wan2GP's main at v21.21, 2026-12-13:**
+
+| claim | where |
+| --- | --- |
+| the record a compose reads carries `lset_filter` and `lset_picks`, and keeps `lset_name` | `wgp.py`, `prepare_inputs_dict` (target `state`) and `save_inputs` |
+| WanGP's own Generate takes `lset_name`, `lset_filter` and `lset_picks` out before it queues a task | `wgp.py`, `process_prompt_and_add_tasks` |
+| a task's setting names are checked, since v21.10 (`9dd430f`), and `lset_picks` is none of those accepted (`lset_filter` travels with settings, `lset_name` is retired, both accepted) | `shared/utils/setting_names.py` (`settings_error`, `NON_SETTING_KEYS`, `DEPRECATED_SETTING_KEYS`); `wgp.py`, `validate_settings` from `validate_task` |
 
 **Still inferences, and what would settle each:**
 

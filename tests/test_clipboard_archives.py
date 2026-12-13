@@ -357,6 +357,27 @@ def copy_and_send_checks(r: Results, base: pathlib.Path, archive: pathlib.Path, 
     r.check("a reference to nothing is refused like an unknown id",
             clip_ui.send_plan("img2img", "ar-" + "e" * 16 + "-YS5wbmc").get("ok") is False)
 
+    # Conversation+, ModelSwitchRefiner's (2026-12-13): "it should just attach whatever
+    # I wanted to send as a part of the sending message, as if I attached it manually".
+    # Handed the file's own bytes, like PNG Info, so the settings it carries go with it -
+    # and no component: that extension's page script attaches it (``window.mcPlus``).
+    plus = clip_ui.send_plan("plus", ref)
+    payload = str(plus.get("payload", ""))
+    raw = base64.b64decode(payload.split(",", 1)[1]) if payload.startswith("data:") else b""
+    r.check("Conversation+ is sent the file's own bytes, its parameters with them",
+            plus.get("ok") is True and raw == (archive / "b-meta.png").read_bytes()
+            and payload.startswith("data:image/png;base64,"), str(plus)[:200])
+    r.check("named and labelled, for the page to place itself: no component and nothing for the server",
+            plus.get("filename") == "b-meta.png" and plus.get("label") == "Conversation+"
+            and plus.get("instruction") == "plus" and "elem" not in plus and plus.get("backend") is False
+            and plus.get("adds") is True, str({k: v for k, v in plus.items() if k != "payload"}))
+    plus = clip_ui.send_plan("plus", asset.asset_id)
+    raw = base64.b64decode(str(plus.get("payload", "")).split(",", 1)[1])
+    r.check("and a storage-folder picture goes to Conversation+ as its own bytes too", raw == copied.read_bytes())
+    gone = clip_ui.send_plan("plus", "f" * 32)
+    r.check("a picture that is not there is refused, as for PNG Info",
+            gone.get("ok") is False and gone.get("message") == "Select an image in the browser first.", str(gone))
+
     tab = clip_ui.ClipboardTab()
     picture = tab._picture_for_canvas(f"{ref}:abc123")
     r.check("Mini Paint's receive opens an archive picture by its reference", picture is not None and picture.size == (64, 48))
@@ -470,6 +491,8 @@ def run() -> Results:
             tab = clip_ui.current()
             r.check("PNG Info is a destination the Clipboard offers, where the host has one",
                     tab is not None and ("pnginfo", "PNG Info") in tab.destinations, str(tab.destinations if tab else None))
+            r.check("and Conversation+ the last, offered for the page to list while ModelSwitchRefiner's room is on it",
+                    tab is not None and tab.destinations[-1] == ("plus", "Conversation+"), str(tab.destinations if tab else None))
             archive_id = listing_checks(r, archive)
             reference_checks(r, archive, archive_id)
             thumbnail_checks(r, archive, archive_id)

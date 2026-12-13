@@ -729,6 +729,13 @@ def _picture(value: typing.Any) -> str:
 CLIPBOARD_DESTINATIONS = {"pnginfo": "PNG Info"}
 #: Destinations that are handed the file as it is on disk, never pixels.
 FILE_TARGETS = ("pnginfo",)
+#: Destinations another extension's page script places the picture in, with no
+#: component of the host's to name. Conversation+ is ModelSwitchRefiner's (its
+#: ``window.mcPlus``, 2026-12-13): the file's own bytes, attached to the message
+#: being written there as that room's paperclip attaches one - a chip its ✕ takes
+#: off again - so the settings a picture carries go with it. Always offered by
+#: this side; the page lists it only while that script says it can take it.
+PAGE_DESTINATIONS = {"plus": "Conversation+"}
 
 
 def _nonce() -> str:
@@ -785,15 +792,17 @@ def send_plan(target: typing.Any, asset_id: typing.Any) -> dict:
     told so plainly instead of being handed a payload it cannot deliver.
     """
     name = str(target or "")
-    label = canvas_ui.DESTINATION_LABELS.get(name) or CLIPBOARD_DESTINATIONS.get(name, name)
-    if name not in canvas_ui.DESTINATION_LABELS and name not in CLIPBOARD_DESTINATIONS and name != "minipaint":
+    label = (canvas_ui.DESTINATION_LABELS.get(name) or CLIPBOARD_DESTINATIONS.get(name)
+             or PAGE_DESTINATIONS.get(name, name))
+    if (name not in canvas_ui.DESTINATION_LABELS and name not in CLIPBOARD_DESTINATIONS
+            and name not in PAGE_DESTINATIONS and name != "minipaint"):
         return {"ok": False, "code": errors.REQUEST_INVALID,
                 "message": f"{label or 'That destination'} is not a destination."}
     handle = _picture(asset_id)
     if not handle:
         return {"ok": False, "code": errors.CLIPBOARD_ASSET_UNKNOWN,
                 "message": "Select an image in the browser first."}
-    if name in FILE_TARGETS:
+    if name in FILE_TARGETS or name in PAGE_DESTINATIONS:
         return _file_plan(name, label, handle)
     try:
         filename, image = picture_of(handle)
@@ -862,7 +871,7 @@ def picture_of(handle: typing.Any) -> typing.Tuple[str, typing.Any]:
 
 
 def _file_plan(name: str, label: str, handle: str) -> dict:
-    """A destination handed the file as it is: PNG Info.
+    """A destination handed the file as it is: PNG Info, and Conversation+.
 
     PNG Info reads the generation parameters Forge wrote into the file, so
     what it is given has to be the file's own bytes - a decoded and
@@ -871,6 +880,12 @@ def _file_plan(name: str, label: str, handle: str) -> dict:
     path Extras is filled by), so nothing crosses the framework's queue;
     and there is no server-side fallback, because the only thing a server
     could hand a ``gr.Image`` is pixels.
+
+    Conversation+ is handed the same bytes for the same reason - a picture
+    attached there carries its settings, which a macro of it is made from -
+    and has no component to name: the page hands them to ModelSwitchRefiner's
+    page script (``PAGE_DESTINATIONS``), which adds them to what the message
+    being written already carries.
     """
     import base64
 
@@ -888,14 +903,17 @@ def _file_plan(name: str, label: str, handle: str) -> dict:
         unknown = error.code in (errors.CLIPBOARD_ASSET_UNKNOWN, errors.CLIPBOARD_NOT_CONFIGURED) and not archives.is_ref(handle)
         return {"ok": False, "code": error.code,
                 "message": "Select an image in the browser first." if unknown else errors.message(error.code)}
+    payload = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+    if name in PAGE_DESTINATIONS:
+        return {"ok": True, "target": name, "filename": filename, "label": label, "backend": False,
+                "instruction": name, "adds": True, "payload": payload}
     tab = current()
     targets = tab.targets if tab is not None else host.destinations()
     elem = getattr(targets.get(name), "elem_id", "") or ""
     if not elem:
         return {"ok": False, "code": errors.REQUEST_INVALID, "message": f"There is no {label} on this page to send to."}
     return {"ok": True, "target": name, "filename": filename, "label": label, "backend": False,
-            "instruction": name, "elem": elem, "adds": False,
-            "payload": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}
+            "instruction": name, "elem": elem, "adds": False, "payload": payload}
 
 
 # ----------------------------------------------------------------- the tab --
@@ -928,6 +946,9 @@ class ClipboardTab:
         ]
         # And the ones only the Clipboard sends to, where the host has them.
         self.destinations += [(key, label) for key, label in CLIPBOARD_DESTINATIONS.items() if key in self.targets]
+        # And another extension's, last: the page lists each only while that
+        # extension's script is on it to take the picture.
+        self.destinations += list(PAGE_DESTINATIONS.items())
 
     # -- what the page shows ------------------------------------------------
 
@@ -1754,9 +1775,10 @@ class ClipboardTab:
         handle = asset_id or _picture(selected)
         if not handle:
             return ("", "", "", _status("Select an image in the browser first."), ack)
-        if target in FILE_TARGETS:
+        if target in FILE_TARGETS or target in PAGE_DESTINATIONS:
             # Placed by the page or not at all: the server has nothing it
-            # could put in PNG Info that would still carry the parameters.
+            # could put in PNG Info that would still carry the parameters,
+            # and Conversation+ is another extension's page script's to fill.
             name = archives.filename_of(handle) if archives.is_ref(handle) else getattr(self._asset(handle), "filename", "")
             if not name:
                 return ("", "", "", _status("Select an image in the browser first."), ack)

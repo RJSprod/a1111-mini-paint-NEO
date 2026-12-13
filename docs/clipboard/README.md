@@ -188,7 +188,12 @@ closes it:
   is handed the file's **own bytes** (a PNG's text chunks, a JPEG's or WebP's EXIF comment)
   over the same upload path Extras is filled by - never a decoded picture, which would
   arrive with none. There is no server-side fallback for it: the only thing the server could
-  put in a `gr.Image` is pixels. Its tab opens once the picture has landed. Greyed with
+  put in a `gr.Image` is pixels. Its tab opens once the picture has landed. Last of all,
+  **Conversation+** (2026-12-13), while ModelSwitchRefiner's Conversation+ is on the page:
+  the file's own bytes again, attached to the message being written there as its paperclip
+  attaches one - a chip its ✕ takes off - and LLM Studio opened on it ("as if I attached it
+  manually. So I could also delete it from the Conversation+ ui"). A refusal (nobody chosen
+  in LLM Studio, no thread it could write in) is said here and in that room. Greyed with
   *Select an image first* when nothing is chosen. Tap a thumbnail to select it; drop one on a
 card to assign it; drop a file from your desktop on a card to import it into the folder and
 assign it in one go. Only PNG, JPEG and WebP are library files — an animated file, a text

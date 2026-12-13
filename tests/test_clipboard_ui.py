@@ -1109,6 +1109,17 @@ def send_checks(r: Results, base: pathlib.Path, tab) -> None:
     r.check("while a box with something new to say is always preferred to it",
             fresh_box[n + 4] == "1700000011", str(fresh_box[n + 4]))
     clip_routes.forget_request()
+    # Conversation+ is placed by the page or not at all, like PNG Info: the event
+    # records what the page did and writes nothing anywhere.
+    placed = tab.send(f"plus:{selected}:1700000021:done", "")
+    r.check("a picture the page attached in Conversation+ is recorded as sent there, and nothing is written",
+            placed[n] == "" and placed[n + 1] == "" and placed[n + 2] == ""
+            and f"Sent {tab._asset(selected).filename} to Conversation+." in placed[n + 3]
+            and placed[n + 4] == "1700000021", str(placed[n + 3]))
+    unplaced = tab.send(f"plus:{selected}:1700000022", "")
+    r.check("and one the page could not is said, with nothing written for it",
+            unplaced[n] == "" and unplaced[n + 1] == "" and unplaced[n + 2] == ""
+            and "could not be placed in Conversation+ from this page" in unplaced[n + 3], str(unplaced[n + 3]))
     out = tab.send("nowhere:" + selected, "")
     r.check("an unknown destination is refused by name", "not available" in out[n + 3])
     out = tab.send("img2img", "")

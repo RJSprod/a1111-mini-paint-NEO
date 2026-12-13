@@ -883,6 +883,22 @@ leaves every WanGP macro refused, or its video unshown, with nothing said here.
 holds it. It holds nothing open: the sibling follows a job by asking `status()` every two
 seconds in its own process, and no page of this extension's is involved.
 
+A fourteenth is shared since 2026-12-13, and it is that extension's: **`window.mcPlus`**,
+Conversation+'s way in for another page script (its `javascript/forge_assistant_plus.js`,
+its docs/28 §63). The Clipboard's Send selection to lists **Conversation+** last
+(`ui.PAGE_DESTINATIONS`), only while `mcPlus.available()` says the room is on the page, and
+its press hands `mcPlus.attach([file], {from: "the Clipboard"})` the picture's own bytes as a
+`File` - the send plan's, as PNG Info's are, so the settings a picture carries go with it and
+that extension's `@object.info.attach` reads them. `attach` opens LLM Studio on Conversation+,
+finds or starts the thread and puts the file in the message being written, as its paperclip
+does: a chip its ✕ takes off ("as if I attached it manually. So I could also delete it from
+the Conversation+ ui"). It answers `{ok, code, message}`; a refusal's sentence is toasted
+here and noted in the journal (`send plus: not attached - ...`), and the queued event records
+the send as it records PNG Info's, writing nothing. Renaming `mcPlus`, `available`, `attach`
+or a key of its answer leaves the entry unlisted or the press unanswered, with nothing said;
+`docs/clipboard/CONTRACTS.md` has the shape, `PLUS_STAND_IN_JS` in `tests/browser_clipboard.py`
+stands in for it, and that repository's `tests/test_plus_from_page_page.py` drives the real one.
+
 The Clipboard's own presses - the tab's Add to Queue and the gallery popup's
 Generate - are gated since 2026-10-03 by `clipboard/targets.py`: WanGP running,
 the bridge answering the model check (bridge 1.13.0, `control.model`), the page

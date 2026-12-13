@@ -8430,10 +8430,11 @@ window.minipaintClipboard = (function () {
         if (section === "send") {
             const list = back.slice();
             if (!S.selected) { list.push({ menu: "status", label: "Select an image first" }); }
-            for (const pair of state.destinations || []) {
+            const offered = (state.destinations || []).filter(function (pair) { return offeredHere(pair[0]); });
+            for (const pair of offered) {
                 list.push({ menu: "send", value: pair[0], label: pair[1], disabled: !S.selected });
             }
-            if (!(state.destinations || []).length) { list.push({ menu: "status", label: "No destination is available in this WebUI" }); }
+            if (!offered.length) { list.push({ menu: "status", label: "No destination is available in this WebUI" }); }
             list.push({ menu: "close", label: "Cancel" });
             return list;
         }
@@ -8930,6 +8931,10 @@ window.minipaintClipboard = (function () {
     //: server answers in well under a second on a working connection; this
     //: is long enough to cover a slow one and short enough to be useful.
     const SEND_TIMEOUT_MS = 12000;
+    //: Conversation+, ModelSwitchRefiner's: the one destination another
+    //: extension's page script fills (its ``window.mcPlus``), so the menu lists
+    //: it only while that script says it can take a picture (`offeredHere`).
+    const PLUS_TARGET = "plus";
 
     /**
      * Send the selected picture to another tab, and never do it silently.
@@ -8971,6 +8976,12 @@ window.minipaintClipboard = (function () {
         // goes - marked, so the server records the send without writing the
         // destination a second time - and nothing waits on it.
         const outcome = await deliverNow(target, asset);
+        if (target === PLUS_TARGET && outcome && !outcome.ok) {
+            // Said here as well as in Conversation+'s own line: a refusal
+            // before its tab opened is seen nowhere else.
+            note("send plus: not attached - " + outcome.reason);
+            toast(outcome.reason, true);
+        }
         const marked = outcome && outcome.ok ? ":done" : "";
         const request = target + ":" + asset + ":" + stamp + marked;
         // The request, three ways, because the first two are not reliable
@@ -9205,6 +9216,7 @@ window.minipaintClipboard = (function () {
                      code: (plan && plan.code) || "" };
         }
         const label = plan.label || target;
+        if (plan.instruction === PLUS_TARGET) { return deliverToPlus(plan, label); }
         // Whether this destination is one the SERVER can write, which is not
         // the same question as whether the browser just failed to. It is the
         // one the fallback press turns on: see sendTo.
@@ -9244,6 +9256,53 @@ window.minipaintClipboard = (function () {
     }
 
     /**
+     * Whether a destination the server offers can be taken on this page. Every
+     * one can but Conversation+, which is ModelSwitchRefiner's page script's to
+     * fill: listed only while that script is here and says its room is on the
+     * page (``window.mcPlus.available``) - LLM Studio built, Conversation+ in it.
+     */
+    function offeredHere(key) {
+        if (key !== PLUS_TARGET) { return true; }
+        const plus = window.mcPlus;
+        return !!plus && typeof plus.attach === "function" && typeof plus.available === "function"
+            && !!plus.available();
+    }
+
+    /**
+     * Conversation+'s: the file's own bytes attached to the message being
+     * written there, as its paperclip attaches one - beside what it carries,
+     * a chip its ✕ takes off again - by ModelSwitchRefiner's own
+     * ``window.mcPlus.attach``, which opens LLM Studio on Conversation+ for it.
+     * The same answer as a placed send; a refusal carries that script's
+     * sentence as its reason.
+     */
+    async function deliverToPlus(plan, label) {
+        const base = { label: label, filename: plan.filename };
+        const plus = window.mcPlus;
+        if (!plus || typeof plus.attach !== "function") {
+            return Object.assign(base, { ok: false, reason: "ModelSwitchRefiner's Conversation+ is not on this page." });
+        }
+        let file;
+        try {
+            const blob = await (await fetch(plan.payload)).blob();
+            file = new File([blob], plan.filename || "clipboard.png", { type: blob.type || "image/png" });
+        } catch (error) {
+            return Object.assign(base, { ok: false, reason: "The picture could not be read on this page." });
+        }
+        let answer = null;
+        try {
+            answer = await plus.attach([file], { from: "the Clipboard" });
+        } catch (error) {
+            answer = null;
+        }
+        if (!answer || !answer.ok) {
+            return Object.assign(base, { ok: false,
+                                         reason: (answer && answer.message) || "Conversation+ did not take it." });
+        }
+        return Object.assign(base, { ok: true, switched: true, reason: "" });
+    }
+
+    /**
      * What a send that worked is called, once its tab has been dealt with.
      *
      * Forge's own result buttons put the picture in the destination and make
@@ -9256,6 +9315,9 @@ window.minipaintClipboard = (function () {
     function sentSentence(outcome, target) {
         const what = (outcome && outcome.filename) || "the picture";
         const where = (outcome && outcome.label) || target;
+        if (target === PLUS_TARGET) {
+            return "Attached " + what + " to the message you are writing in " + where + ".";
+        }
         if (outcome && !outcome.switched) {
             return "Sent " + what + " to " + where + ", but could not open that tab.";
         }

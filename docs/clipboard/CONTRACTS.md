@@ -49,6 +49,17 @@ ways to place it:
         {"ok": true, "target": "stitch_txt2img", "elem": "script_txt2img_…_ref_latent",
          "adds": true, "backend": false, "payload": "data:image/png;base64,…"}
 
+Two destinations are handed the file's own bytes rather than pixels, because
+what they are for is what the file carries: PNG Info (`elem`, as above) and,
+since 2026-12-13, **Conversation+** (`plus`, `ui.PAGE_DESTINATIONS`), which is
+ModelSwitchRefiner's and has no component at all - the page hands the bytes to
+that extension's own page script (`window.mcPlus.attach`, below), which
+attaches them to the message being written there as its paperclip would:
+
+        {"ok": true, "target": "plus", "label": "Conversation+", "filename": "x.png",
+         "instruction": "plus", "adds": true, "backend": false,
+         "payload": "data:image/png;base64,…"}
+
 `backend: true` is left only when no component can be named - the destination
 is not on this page at all. There is no payload for that, and the browser is
 told so plainly rather than being handed something it cannot deliver and
@@ -109,6 +120,31 @@ the host again rebuilds its answer from whatever was registered last, and a
 process that built a page more than once would otherwise name a box nothing on
 the page is listening to.
 
+**Conversation+, `window.mcPlus`** (ModelSwitchRefiner's, its
+`javascript/forge_assistant_plus.js` and its docs/28 §63, since 2026-12-13: "I
+want an option within clipboard to send to Conversation+ ... as if I attached
+it manually. So I could also delete it from the Conversation+ ui"), as this
+extension uses it:
+
+    mcPlus.version              1
+    mcPlus.available() -> bool  Conversation+'s room is on this page
+    mcPlus.attach(files, {from: "the Clipboard"}) -> Promise<{ok, code, message}>
+
+The Clipboard's Send selection to lists **Conversation+** last, and only while
+`available()` says so (`offeredHere`). Its press asks the send route for the
+plan above, makes the payload a `File` named as the picture is, and calls
+`attach`, which opens LLM Studio on Conversation+, finds or starts the thread,
+and puts the file in the message being written there, beside what it already
+carries, as a chip its ✕ takes off. `ok: false` carries a sentence
+(`code`: `nothing`, `no_assistant`, `no_tab`, `no_room`, `no_character`,
+`no_thread`, `failed`), which this page toasts and notes in its journal
+(`send plus: not attached - ...`); `attach` has said it in the room too when
+the tab had already opened. The queued event records the send as it records
+PNG Info's: placed by the page or not at all, nothing written. Nothing is held
+open on either side. This extension's browser check carries a stand-in of
+exactly this (`PLUS_STAND_IN_JS`, `tests/browser_clipboard.py`);
+ModelSwitchRefiner's `tests/test_plus_from_page_page.py` drives the real one:
+a change of either side is made on both.
 
 ## The public contract — `minipaint.wangp.queue/v1` (protocol 5)
 

@@ -6292,6 +6292,160 @@ def _select_tile(page, name):
     return found
 
 
+#: ModelSwitchRefiner's ``window.mcPlus`` (its javascript/forge_assistant_plus.js),
+#: stood in for: Conversation+ is that extension's, and this repository's CI has
+#: none. The stand-in keeps the contract's shape - ``available()`` says the room
+#: is on the page, ``attach(files, {from})`` answers ``{ok, code, message}`` -
+#: and records what it is handed, the bytes included. The real one is checked in
+#: that repository (tests/test_plus_from_page_page.py).
+PLUS_STAND_IN_JS = """
+window.plusHanded = [];
+window.plusAnswer = null;
+window.plusAvailable = true;
+window.mcPlus = {
+    version: 1,
+    available: function () { return window.plusAvailable; },
+    attach: async function (files, options) {
+        for (const file of files) {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            let text = '';
+            for (const byte of bytes) { text += String.fromCharCode(byte); }
+            window.plusHanded.push({ name: file.name, type: file.type, from: (options || {}).from || '',
+                                     isFile: file instanceof File, b64: btoa(text) });
+        }
+        return window.plusAnswer || { ok: true, code: 'attached',
+                                      message: 'Attached to the message you are writing in Conversation+.' };
+    }
+};
+"""
+
+
+def _send_menu(page):
+    """The Send selection to menu, opened afresh (a second open of an open menu
+    closes it): what it lists."""
+    page.evaluate("() => { window.minipaintClipboard.closeMenu(); window.minipaintClipboard.openToolbarMenu('send'); }")
+    time.sleep(0.4)
+    return page.evaluate("""() => Array.from(document.querySelectorAll('.minipaint-clip-menu .minipaint-clip-menu-item'))
+        .map(b => b.textContent.trim())""")
+
+
+def check_a_picture_sends_to_conversation_plus(r: Results, page, library) -> None:
+    """Asked for, 2026-12-13: "I want an option within clipboard to send to
+    Conversation+, and in that mode it should just attach whatever I wanted to send
+    as a part of the sending message, as if I attached it manually. So I could also
+    delete it from the Conversation+ ui ... It should be the same location as the
+    other send to options. Just one more option." So it is one more entry of Send
+    selection to, listed while ModelSwitchRefiner's room is on the page, and it hands
+    that extension's ``mcPlus.attach`` the file's own bytes, as its paperclip takes a
+    file - the settings the picture carries go with it."""
+    import base64
+
+    open_clipboard(page)
+    _png_with_parameters(library / "with-plus.png", colour=(90, 160, 60),
+                         text=PARAMETERS_TEXT.replace("Seed: 98765", "Seed: 13579"))
+    page.evaluate("() => window.minipaintClipboard.refreshAll()")
+    page.wait_for_function("""() => Array.from(document.querySelectorAll('.minipaint-clip-item'))
+        .some(t => t.dataset.name === 'with-plus.png')""", timeout=15000)
+    r.check("Conversation+: the picture is selected", bool(_select_tile(page, "with-plus.png")))
+    try:
+        # The page's journal, heard: what the Clipboard notes about a send.
+        page.evaluate("""() => { window.__plusWanGP = window.minipaintWanGP; window.plusNotes = [];
+            window.minipaintWanGP = Object.assign({}, window.__plusWanGP || {}, {
+                note: function (line) { window.plusNotes.push(String(line)); } }); }""")
+        page.evaluate("() => { delete window.mcPlus; }")
+        offered = _send_menu(page)
+        r.check("Conversation+ is not offered on a page without ModelSwitchRefiner's room",
+                "Conversation+" not in offered and "PNG Info" in offered, str(offered))
+        page.evaluate(PLUS_STAND_IN_JS)
+        page.evaluate("() => { window.plusAvailable = false; }")
+        offered = _send_menu(page)
+        r.check("nor while that extension says its room is not on the page", "Conversation+" not in offered, str(offered))
+        page.evaluate("() => { window.plusAvailable = true; }")
+        offered = _send_menu(page)
+        sends = [label for label in offered if label not in ("‹ Back", "Cancel")]
+        r.check("and is one more entry of Send selection to, last, while it is",
+                bool(sends) and sends[-1] == "Conversation+" and "PNG Info" in sends, str(offered))
+        r.check("pressing it sends", menu_click(page, "Conversation+") == "clicked")
+        try:
+            page.wait_for_function("() => window.plusHanded.length === 1", timeout=15000)
+            handed = page.evaluate("() => window.plusHanded[0]")
+        except Exception:
+            handed = None
+        own = (library / "with-plus.png").read_bytes()
+        r.check("it is handed to Conversation+ as a file of the picture's own bytes, named as it is",
+                bool(handed) and handed["isFile"] and handed["name"] == "with-plus.png"
+                and handed["type"] == "image/png" and base64.b64decode(handed["b64"]) == own,
+                str({k: v for k, v in (handed or {}).items() if k != "b64"}))
+        r.check("and says where it came from", bool(handed) and handed["from"] == "the Clipboard", str(handed and handed["from"]))
+        time.sleep(0.4)
+        r.check("the page says it was attached",
+                toast(page) == "Attached with-plus.png to the message you are writing in Conversation+."
+                and not failure_toast(page), toast(page))
+        refusal = "Choose who you are talking to in LLM Studio's Conversation, then send it again."
+        page.evaluate("""(message) => { window.plusAnswer = { ok: false, code: 'no_character', message: message }; }""",
+                      refusal)
+        _send_menu(page)
+        r.check("pressed again while Conversation+ cannot take it", menu_click(page, "Conversation+") == "clicked")
+        try:
+            page.wait_for_function("() => window.plusHanded.length === 2", timeout=15000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        r.check("its own sentence is said, as a failure", failure_toast(page) == refusal, toast(page))
+        notes = page.evaluate("() => window.plusNotes.slice()")
+        r.check("and the page's journal says it went nowhere, in that sentence",
+                [n for n in notes if "not attached" in n] == ["clipboard: send plus: not attached - " + refusal]
+                and not any("delivered from the page" in n for n in notes[3:]), str(notes))
+
+        def press_and_read(before=""):
+            page.evaluate("() => { window.plusNotes.length = 0; }")
+            _send_menu(page)
+            page.evaluate("""(before) => {
+                const item = Array.from(document.querySelectorAll('.minipaint-clip-menu .minipaint-clip-menu-item'))
+                    .find(b => b.textContent.trim() === 'Conversation+');
+                item.click();
+                if (before) { (new Function(before))(); }
+            }""", before)
+            try:
+                page.wait_for_function("() => window.plusNotes.some(n => n.indexOf('send plus: not attached') !== -1)",
+                                       timeout=15000)
+            except Exception:
+                pass
+            time.sleep(0.3)
+            return failure_toast(page)
+
+        # Gone between the menu and the press: said, nothing thrown.
+        said = press_and_read("delete window.mcPlus;")
+        r.check("a Conversation+ gone before the press is said, not thrown",
+                said == "ModelSwitchRefiner's Conversation+ is not on this page.", said)
+        page.evaluate(PLUS_STAND_IN_JS)
+        page.evaluate("""() => { window.plusAnswer = null;
+            window.mcPlus.attach = async function () { throw new Error('the room broke'); }; }""")
+        said = press_and_read()
+        r.check("an attach that throws is a refusal in a sentence", said == "Conversation+ did not take it.", said)
+        page.evaluate(PLUS_STAND_IN_JS)
+        page.evaluate("""() => { const fetched = window.fetch;
+            window.fetch = function (input, init) {
+                if (String(input).indexOf('data:') === 0) {
+                    window.fetch = fetched;
+                    return Promise.reject(new TypeError('blocked'));
+                }
+                return fetched.call(this, input, init);
+            }; }""")
+        said = press_and_read()
+        r.check("a picture the page cannot read is said, and nothing is handed over",
+                said == "The picture could not be read on this page." and page.evaluate("() => window.plusHanded.length") == 0,
+                said)
+    finally:
+        page.evaluate("() => { if (window.__plusWanGP !== undefined) { window.minipaintWanGP = window.__plusWanGP; } }")
+        page.evaluate("() => { delete window.mcPlus; window.plusHanded = []; }")
+        try:
+            (library / "with-plus.png").unlink()
+        except OSError:
+            pass
+        page.evaluate("() => window.minipaintClipboard.refreshAll()")
+
+
 def check_a_picture_sends_to_png_info(r: Results, page, library) -> None:
     """Asked for: "send to PNG info" from the Clipboard. PNG Info reads the
     parameters Forge wrote into the file, so it is handed the file's own
@@ -7497,6 +7651,8 @@ def run() -> Results:
                     ("check_the_viewer_zooms_and_sends_with_auto",
                      lambda: check_the_viewer_zooms_and_sends_with_auto(r, page, library)),
                     ("check_a_picture_sends_to_png_info", lambda: check_a_picture_sends_to_png_info(r, page, library)),
+                    ("check_a_picture_sends_to_conversation_plus",
+                     lambda: check_a_picture_sends_to_conversation_plus(r, page, library)),
                     ("check_an_archive_loads_what_is_in_view_first", lambda: check_an_archive_loads_what_is_in_view_first(r, page)),
                     ("select_first", lambda: r.check("a picture can be selected", select_first(page),
                                                      repr(box(page, "minipaint_clipboard_selected")))),

@@ -693,7 +693,8 @@ how many pictures a row holds, rename, delete, refresh (files dropped into the f
 and *Send selected to* Mini Paint, img2img, Inpaint, Extras or ImageStitch by the same
 routes the Canvas takes - or to **PNG Info**, which only the Clipboard offers: it is handed
 the file's own bytes, the way a file dropped on it would be, so it reads the generation
-parameters Forge wrote. A Forge PNG keeps every byte, so its generation parameters survive.
+parameters Forge wrote. And to **Conversation+**, ModelSwitchRefiner's, while it is on the
+page: the file is attached to the message being written there, as if attached by hand. A Forge PNG keeps every byte, so its generation parameters survive.
 
 **The whole folder, in view first.** The storage folder is **not paged**: it is listed whole,
 in one answer, and drawn the way an archive is (below) - every picture gets a tile, but only

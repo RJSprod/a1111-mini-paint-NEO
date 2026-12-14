@@ -66,6 +66,9 @@ class _Clock:
         return self.now
 
 
+SAVED_SETUP = object()  # what the WanGP tab's setup saved, as config.load answers it
+
+
 class FakeRuntime:
     """The managed WanGP child, as far as the executor can see it."""
 
@@ -82,12 +85,19 @@ class FakeRuntime:
         self.instance_id = ""
         self.error_code = ""
         self.starts = 0
+        self.started_with = []
 
     def current(self):
         return self
 
-    def start(self):
+    def start(self, config):
+        # The real runtime's start takes the setup it launches, positionally
+        # and required; a stand-in that took anything let the executor call it
+        # with none for months, and every job that found WanGP stopped failed
+        # on the user's machine with "start() missing 1 required positional
+        # argument: 'config'".
         self.starts += 1
+        self.started_with.append(config)
         self.state = self.READY
         self.instance_id = "child-one"
         return self
@@ -264,7 +274,9 @@ def _install(monkey, runtime):
     monkey.append((real, "current", real.current))
     real.current = lambda: runtime
     monkey.append((real, "start", real.start))
-    real.start = lambda *args, **keywords: runtime.start()
+    real.start = lambda config, **keywords: runtime.start(config)
+    monkey.append((wangp_config, "load", wangp_config.load))
+    wangp_config.load = lambda: SAVED_SETUP
 
 
 def _restore(monkey):
@@ -332,6 +344,8 @@ def walkaway_checks(r: Results, clock) -> None:
                 outbox.get(job["job_id"])["state"] == outbox.ENSURING_WANGP)
         executor.step()  # start the cold child
         r.check("a cold WanGP is started by the server", runtime.starts == 1 and runtime.state == FakeRuntime.READY)
+        r.check("with the setup the WanGP tab saved, as its own Start hands it",
+                runtime.started_with == [SAVED_SETUP], str(runtime.started_with))
         executor.step()  # ready -> composing
         r.check("and only then are the settings read", outbox.get(job["job_id"])["state"] == outbox.COMPOSING)
         executor.step()  # compose
@@ -1079,6 +1093,18 @@ def failure_checks(r: Results, clock) -> None:
         settled = outbox.get(job["job_id"])
         r.check("a WanGP whose setup needs attention fails the job with that code",
                 settled["state"] == outbox.FAILED and settled["error"]["code"] == errors.BRIDGE_VERSION_MISMATCH, str(settled["error"]))
+
+        runtime.state = FakeRuntime.STOPPED
+        runtime.error_code = ""
+        wangp_config.load = lambda: None
+        job = outbox.submit(_request(), PAGE)
+        executor.step()
+        executor.step()
+        settled = outbox.get(job["job_id"])
+        r.check("a WanGP never set up fails a cold job with a sentence, and starts nothing",
+                settled["state"] == outbox.FAILED and settled["error"]["code"] == errors.SETUP_REQUIRED
+                and runtime.starts == 0, str(settled["error"]))
+        wangp_config.load = lambda: SAVED_SETUP
 
         runtime.state = FakeRuntime.CRASHED
         job = outbox.submit(_request(), PAGE)

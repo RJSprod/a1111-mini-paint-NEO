@@ -231,7 +231,11 @@ def _frame_pyav(path: pathlib.Path, side: int) -> typing.Tuple[typing.Any, float
     """The poster frame and the clip's length in seconds (0 when unknown)."""
     import av
 
-    with av.open(str(path)) as container:
+    # metadata_errors: WanGP with Embed Source Images on writes the pictures a
+    # video was made from into an MP4's tags as their own bytes, and PyAV decodes
+    # every tag as UTF-8 when it opens the file - it raised on the PNG's first
+    # byte and left every such output to the next reader (2026-12-14).
+    with av.open(str(path), metadata_errors="replace") as container:
         stream = next((one for one in container.streams if one.type == "video"), None)
         if stream is None:
             raise IntegrationError(errors.OUTPUT_POSTER_UNREADABLE, "no video stream")

@@ -1051,7 +1051,12 @@ connection to my host." - by `minipaint_neo/clipboard/posters.py` with PyAV
 `tests/requirements.txt` pins), else ffmpeg - WanGP's `imageio-ffmpeg` binary in
 its environment (`runtime.prefix`), Forge's, or the PATH's - else OpenCV, file by
 file. The user's first run (2026-11-04) showed no thumbnails while playback
-worked; why the server made none there was never seen. If tiles still show ▶,
+worked; why the server made none there was never seen. One cause was found on 2026-12-14: WanGP's
+*Embed Source Images* (on by default) writes the source pictures into an MP4's tags as
+their own bytes, PyAV decodes every tag as UTF-8 when it opens a file, and so it refused
+every such output; `_frame_pyav` now opens with `metadata_errors="replace"`
+(`tests/wangp_embedded_source_images.mp4`, embedded the way WanGP embeds, is the check's
+file). ffmpeg was the next reader, so a tile still marked ▶ needs the lines below. If tiles still show ▶,
 Forge's console line *an output's first frame could not be read by ...* (once per
 reader and reason) and the page journal's `outputs:` lines (which readers the
 server has, why a tile is marked) are the first things to look at, then a

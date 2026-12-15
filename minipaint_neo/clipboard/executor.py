@@ -564,15 +564,27 @@ def _stage_ensuring_wangp(job: dict) -> bool:
     and a settings base can be read is the child's own answer, and it is
     asked for rather than assumed.
     """
-    from ..wangp import control, runtime
+    from ..wangp import config, control, runtime
 
     current = runtime.current()
     state = current.state
     if state == runtime.STOPPED:
+        # The runtime starts the setup it is handed and nothing else - the
+        # one the WanGP tab saved, as its own Start button hands it. Until
+        # 2026-12-14 this called start() with none, and every job that found
+        # WanGP stopped failed with "start() missing 1 required positional
+        # argument: 'config'".
+        try:
+            active = config.load()
+        except IntegrationError as error:
+            return bool(outbox.fail(job["job_id"], error.code, error.detail))
+        if active is None:
+            return bool(outbox.fail(job["job_id"], errors.SETUP_REQUIRED,
+                                    "WanGP is not set up yet: open the WanGP tab once to set it up."))
         outbox.transition(job["job_id"], outbox.ENSURING_WANGP, expect_revision=job["revision"],
                           stage="Starting WanGP. This can take a few minutes from cold.")
         try:
-            runtime.start()
+            runtime.start(active)
         except IntegrationError as error:
             return bool(outbox.fail(job["job_id"], error.code, error.detail))
         except Exception as error:

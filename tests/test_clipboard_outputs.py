@@ -1025,6 +1025,36 @@ def delete_route_checks(r: Results, folder: pathlib.Path, clock: _Clock) -> None
                 refused.text[:200] if refused is not None else "not listed")
 
 
+def embedded_images_checks(r: Results) -> None:
+    """A WanGP video saved with Embed Source Images is PyAV's to read.
+
+    WanGP writes the pictures a video was made from into an MP4's tags as their own
+    bytes (its EMBEDDED_IMAGES, through mutagen), and PyAV decodes every tag as UTF-8
+    when it opens a file: it raised on the PNG's first byte and handed every such
+    output to the next reader (2026-12-14). The fixture is a one-second clip embedded
+    the way WanGP embeds, kept beside this file so no check needs mutagen."""
+    try:
+        import av
+    except ImportError:
+        r.check("(no PyAV here, so a file with embedded pictures is not checked)", True)
+        return
+    from minipaint_neo.clipboard import posters
+
+    fixture = pathlib.Path(__file__).parent / "wangp_embedded_source_images.mp4"
+    try:
+        av.open(str(fixture)).close()
+        plain = "opened"
+    except UnicodeDecodeError:
+        plain = "refused"
+    r.check("the fixture is one plain PyAV refuses, so it still shows the defect", plain == "refused", plain)
+    try:
+        frame, seconds = posters._frame_pyav(fixture, 64)
+        got = (getattr(frame, "size", None), round(seconds, 1))
+    except Exception as error:
+        got = f"{type(error).__name__}: {error}"
+    r.check("PyAV reads its poster frame and its length", got == ((64, 48), 1.0), str(got))
+
+
 def run() -> Results:
     r = Results("clipboard outputs")
     with tempfile.TemporaryDirectory(prefix="minipaint-outputs-") as scratch:
@@ -1041,6 +1071,7 @@ def run() -> Results:
         outbox.use_running(lambda: True)
         try:
             folder_checks(r, base)
+            embedded_images_checks(r)
             folders = {}
             for name in ("exact", "window", "restart", "page", "route", "recipe", "folder", "settings", "whole", "posters",
                          "delete"):

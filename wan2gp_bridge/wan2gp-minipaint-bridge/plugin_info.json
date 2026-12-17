@@ -38,6 +38,7 @@
     "settings_flush",
     "settings_load",
     "start",
+    "starts",
     "studio_chat",
     "studio_video",
     "theme",

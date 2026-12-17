@@ -2245,8 +2245,9 @@ def session_checks(r: Results) -> None:
             handshake["capabilities"].get("theme") is True and handshake["capabilities"].get("theme_palette") is True
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
-    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video, a running task's progress, a file's settings and a model's table of resolutions among its capabilities",
+    r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video, a running task's progress, a file's settings, a model's table of resolutions and a run announced before it takes the card among its capabilities",
             info.get("version") == "1.25.0" and info.get("bridge_version") == "1.25.0"
+            and "starts" in (info.get("capabilities") or [])
             and "settings_file" in (info.get("capabilities") or []) and "resolutions" in (info.get("capabilities") or [])
             and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
             and "progress" in (info.get("capabilities") or [])

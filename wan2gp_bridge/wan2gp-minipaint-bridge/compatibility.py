@@ -41,7 +41,7 @@ except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
     import protocol  # type: ignore[no-redef]
 
 
-BRIDGE_VERSION = "1.24.0"
+BRIDGE_VERSION = "1.25.0"
 
 #: The early filter, and only the early filter. Section 14.2: a version string
 #: alone never proves compatibility - functional resolution does - but a build
@@ -2384,6 +2384,10 @@ class Compatibility:
             return int(free), int(total)
         except Exception:
             return None, None
+
+    def _wgp_module(self) -> typing.Any:
+        """wgp's module object, for the start announcement (``starts.py``)."""
+        return self._wgp()
 
     @staticmethod
     def _wgp() -> typing.Any:

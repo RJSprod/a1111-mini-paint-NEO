@@ -68,8 +68,9 @@ import typing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
-    from . import compatibility, compose, execution, handoff, hold, ledger, model_check, protocol
+    from . import compatibility, compose, execution, handoff, hold, ledger, model_check, protocol, starts
 except ImportError:  # pragma: no cover - depends on how WanGP imports plugins
+    import starts  # type: ignore[no-redef]
     import compatibility  # type: ignore[no-redef]
     import compose  # type: ignore[no-redef]
     import execution  # type: ignore[no-redef]
@@ -117,6 +118,8 @@ class ControlSurface:
         #: The card lease's hold. Built here rather than in ``start`` because it
         #: needs nothing but the compatibility layer, and hello reports it.
         self.holder = hold.Holder(compat, note=self._note)
+        #: Bridge 1.25.0: a run's start, announced before it takes the card.
+        self.starts = starts.Starts(note=self._note)
         self._server: typing.Optional[ThreadingHTTPServer] = None
         self._thread: typing.Optional[threading.Thread] = None
         self._lock = threading.RLock()
@@ -164,6 +167,7 @@ class ControlSurface:
             thread = threading.Thread(target=server.serve_forever, name="minipaint-bridge-control", daemon=True)
             self._thread = thread
         thread.start()
+        self._announce_starts()
         open_records = book.open_count()
         self._note(
             f"control surface listening on loopback ({len(book.records())} ledger record(s)"
@@ -234,6 +238,10 @@ class ControlSurface:
                 return self._model(payload)
             if operation == protocol.CONTROL_VALIDATE:
                 return self._validate(payload)
+            if operation == protocol.CONTROL_WATCH:
+                return self._watch(payload)
+            if operation == protocol.CONTROL_STARTED:
+                return self._started(payload)
         except execution.ExecutionError as error:
             return 409, {"ok": False, "code": error.code, "message": error.detail[:200]}
         except compose.ComposeError as error:
@@ -307,14 +315,55 @@ class ControlSurface:
             # And (1.23.0) ``settings_file``: a compose may name a file whose own
             # settings are the base (``settings_ref``), for ModelSwitchRefiner's
             # ``@object.info``.
+            # And (1.25.0) ``starts``: ``watch`` and ``started``, a run's start
+            # announced before it takes the card (``starts.py``).
             # And (1.24.0) ``resolutions``: a compose answer carries WanGP's own
             # table of resolutions for its model, for ModelSwitchRefiner's macros
             # to choose a size from - None where this WanGP cannot say.
             "capabilities": {"hold": True, "model": True, "validate": True, "queue_many": True,
-                             "progress": True, "settings_file": True, "resolutions": True},
+                             "progress": True, "settings_file": True, "resolutions": True,
+                             "starts": True},
             "hold": held.get("hold") or protocol.HOLD_NONE,
             **activity,
         }
+
+    def _announce_starts(self) -> bool:
+        """Put the wrapper in front of WanGP's GPU lock, once wgp's module exists."""
+        if self.starts.installed:
+            return True
+        try:
+            return self.starts.install(self.compat._wgp_module())
+        except Exception:
+            return False
+
+    def _activity(self) -> dict:
+        held = self.holder.status()
+        return {key: held.get(key) for key in starts.ACTIVITY_KEYS}
+
+    def _watch(self, payload: typing.Any) -> typing.Tuple[int, dict]:
+        """Held open until a run is announced, WanGP's activity moves, or it times out."""
+        self._announce_starts()
+        payload = payload if isinstance(payload, dict) else {}
+        try:
+            since = int(payload.get("since", 0))
+        except (TypeError, ValueError):
+            since = 0
+        known = payload.get("known") if isinstance(payload.get("known"), dict) else {}
+        try:
+            timeout = float(payload.get("timeout_s", starts.WATCH_LONGEST))
+        except (TypeError, ValueError):
+            timeout = starts.WATCH_LONGEST
+        answer = self.starts.watch(since, known, self._activity, timeout)
+        return 200, {"ok": True, "announcing": self.starts.installed, **answer}
+
+    def _started(self, payload: typing.Any) -> typing.Tuple[int, dict]:
+        """Forge's word that the card is clear for a run it was told of."""
+        payload = payload if isinstance(payload, dict) else {}
+        try:
+            number = int(payload.get("start", 0))
+        except (TypeError, ValueError):
+            return 400, {"ok": False, "code": compatibility.REQUEST_INVALID, "message": "start must be a number"}
+        return 200, {"ok": True, "acked": self.starts.acknowledge(number)}
 
     def _hold(self, payload: typing.Any) -> typing.Tuple[int, dict]:
         request, code = protocol.normalize_hold_request(payload)

@@ -2230,8 +2230,8 @@ def session_checks(r: Results) -> None:
     bridge.resolve()
     bridge.state_keys = (compatibility.SESSION_STATE,) + tuple(k for k in bridge.state_keys if k != compatibility.SESSION_STATE)
     handshake = bridge.compat.handshake(bridge_session="s", environ=environ)
-    r.check("the handshake offers the session capability, and the bridge is 1.24.0",
-            compatibility.BRIDGE_VERSION == "1.24.0"
+    r.check("the handshake offers the session capability, and the bridge is 1.25.0",
+            compatibility.BRIDGE_VERSION == "1.25.0"
             and handshake["capabilities"].get("session") is True)
     r.check("and, from 1.11.0, says the page may be made compact under focus (LAYOUT_STATE)",
             handshake["capabilities"].get("layout_compact") is True, str(handshake["capabilities"]))
@@ -2246,7 +2246,7 @@ def session_checks(r: Results) -> None:
             and handshake["capabilities"].get("theme_font") is True, str(handshake["capabilities"]))
     info = json.loads((BRIDGE_DIR / "plugin_info.json").read_text(encoding="utf-8"))
     r.check("and plugin_info.json says the same version twice, and lists the palette, the typeface, the compact layout, the studio, the hold, the model check, the prompt edit, the settings load, many queued at once, the studio's room, the gallery's video, a running task's progress, a file's settings and a model's table of resolutions among its capabilities",
-            info.get("version") == "1.24.0" and info.get("bridge_version") == "1.24.0"
+            info.get("version") == "1.25.0" and info.get("bridge_version") == "1.25.0"
             and "settings_file" in (info.get("capabilities") or []) and "resolutions" in (info.get("capabilities") or [])
             and "queue_many" in (info.get("capabilities") or []) and "studio_chat" in (info.get("capabilities") or [])
             and "progress" in (info.get("capabilities") or [])

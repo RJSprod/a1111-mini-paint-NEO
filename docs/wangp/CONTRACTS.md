@@ -1503,6 +1503,48 @@ or a picture. `tests/test_wangp_macros.py` holds the five, and the sibling's
 of an answer or a family's word leaves every WanGP macro refused, or its video unshown, with
 nothing said here.
 
+## Bridge 1.25.0: a run announced before it takes the card (`starts.py`)
+
+The user (2026-12-17), of SD-Neo-ModelSwitchRefiner's language model on WanGP's card: "as soon
+as wan2gp needs vram that's not available, LLM should jump into shared mode, so wan2gp only
+generates with vram", and "for return to full, i want it immediate when there is no queue pending
+in wan2gp".
+
+**In WanGP's process.** Every run passes once through wgp's `acquire_main_GPU_ressources`, before
+its first task loads anything (`_process_tasks`, read against WanGP's `wgp.py`). The bridge puts a
+wrapper in front of that one global of wgp's module (`starts.Starts.install`, marked so a second
+install wraps nothing twice). The wrapper counts the run, wakes every `watch`, and - only while a
+watcher was heard in the last `WATCHER_SECONDS` (40) - waits for `started` up to `ACK_SECONDS`
+(8). Then it calls WanGP's own function with what it was given and returns its answer. Nothing it
+does can raise into the run, and the run is never held past the deadline.
+
+**Two control operations** (additive, `capabilities.starts` in the hello):
+
+| Operation | Request | Answer |
+|---|---|---|
+| `watch` | `{since, known: {worker, task_running, queue_length}, timeout_s}` (at most 25 s) | held until a run is counted after `since`, the activity differs from `known`, or it times out: `{ok, announcing, starts, acked, waiting, model, worker, task_running, queue_length}` |
+| `started` | `{start}` | `{ok, acked}`: the card is clear for every run up to `start` |
+
+`model` is the model type the run's first task asks for (WanGP's word, never a path).
+
+**In Forge's process: `minipaint_neo.wangp.starts`**, read by name, at `STARTS_VERSION` 1:
+
+- `subscribe(listener)` hands each event to `listener` on the module's one thread and returns an
+  unsubscribe. An event is `{kind, model, pending}` (`EVENT_KEYS`, closed). `kind` is `start` (a
+  run is about to take the card: the bridge is told `started` only after every listener returns),
+  `busy` or `idle` (a change of whether WanGP has work; the first reading after WanGP came up is
+  where it stands, not a change).
+- `pending()` answers `{busy, worker, task_running, queue_length, forge_waiting, known}`
+  (`PENDING_KEYS`, closed). `busy` is True while WanGP has a worker, a task or anything queued, or
+  a job of Forge's is still being prepared (`outbox.pending_count`); None while nothing has been
+  heard (`known` False): an older bridge, a WanGP not yet answered.
+
+The thread keeps one `watch` open on the loopback control surface while anybody is subscribed,
+and rests two seconds after a refusal. No page of this extension's is involved. Renaming the
+module, a function, `STARTS_VERSION`, an event's or `pending`'s key, or the two operations leaves
+ModelSwitchRefiner sizing its server to WanGP's session peak, as before, with nothing said.
+`tests/test_wangp_starts.py` holds both halves.
+
 ## Tests
 
 `tests/test_wangp_*.py`, in the existing style: a `run()` returning

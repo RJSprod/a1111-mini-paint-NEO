@@ -824,9 +824,10 @@ def hello_checks(r: Results) -> None:
         try:
             status, body = call(protocol.CONTROL_HELLO)
             hello = protocol.normalize_control_hello(body)
-            r.check("hello says this bridge speaks hold, resume and flush (and, from 1.13.0, the model check; from 1.16.0, the check at the press; from 1.19.0, many queued at once; from 1.22.0, a running task's progress; from 1.23.0, a file's settings; from 1.24.0, a model's table of resolutions)",
+            r.check("hello says this bridge speaks hold, resume and flush (and, from 1.13.0, the model check; from 1.16.0, the check at the press; from 1.19.0, many queued at once; from 1.22.0, a running task's progress; from 1.23.0, a file's settings; from 1.24.0, a model's table of resolutions; from 1.25.0, a run announced before it takes the card)",
                     status == 200 and body.get("capabilities") == {"hold": True, "model": True, "validate": True, "queue_many": True,
-                                                                   "progress": True, "settings_file": True, "resolutions": True}
+                                                                   "progress": True, "settings_file": True, "resolutions": True,
+                                                                   "starts": True}
                     and hello["capabilities"]["hold"] is True,
                     str(body.get("capabilities")))
             r.check("and carries every field the lease reads, with no hold yet",
@@ -834,7 +835,7 @@ def hello_checks(r: Results) -> None:
                                                 "waiter", "vram_free", "vram_total"))
                     and body["hold"] == protocol.HOLD_NONE and body["worker"] is False and body["task_running"] is False,
                     str({key: body.get(key) for key in ("hold", "worker", "task_running", "waiter")}))
-            r.check("and the bridge is 1.24.0", body["bridge_version"] == "1.24.0" == compatibility.BRIDGE_VERSION,
+            r.check("and the bridge is 1.25.0", body["bridge_version"] == "1.25.0" == compatibility.BRIDGE_VERSION,
                     str(body.get("bridge_version")))
 
             status, body = call(protocol.CONTROL_HOLD, {"lease": LEASE, "ttl_s": 45, "label": "Speech engine"})

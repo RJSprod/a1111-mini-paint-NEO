@@ -1059,8 +1059,17 @@ CONTROL_MODEL = "model"
 #: does not move; an older bridge leaves ``capabilities.validate`` out of its
 #: hello and is not asked.
 CONTROL_VALIDATE = "validate"
+#: Bridge 1.25.0, a run's start announced before it takes the card
+#: (``starts.py``): ``watch`` is held open until WanGP's queue worker is about
+#: to take the card for a run, or what WanGP has to do changes, and
+#: ``started`` is Forge's word that the card is clear for that run. Additive,
+#: so CONTROL_VERSION does not move; an older bridge leaves
+#: ``capabilities.starts`` out of its hello and is not asked.
+CONTROL_WATCH = "watch"
+CONTROL_STARTED = "started"
 CONTROL_OPERATIONS = (CONTROL_HELLO, CONTROL_COMPOSE, CONTROL_SUBMIT, CONTROL_STATUS, CONTROL_CANCEL, CONTROL_FORGET,
-                      CONTROL_HOLD, CONTROL_RESUME, CONTROL_FLUSH, CONTROL_MODEL, CONTROL_VALIDATE)
+                      CONTROL_HOLD, CONTROL_RESUME, CONTROL_FLUSH, CONTROL_MODEL, CONTROL_VALIDATE,
+                      CONTROL_WATCH, CONTROL_STARTED)
 
 #: An execution id is the same grammar as a request id, for the same reason.
 #: It is the ledger key, and the bridge writes it into WanGP's own
@@ -1460,7 +1469,11 @@ def normalize_control_hello(raw: typing.Any) -> dict:
                          "settings_file": isinstance(raw.get("capabilities"), dict)
                          and raw["capabilities"].get("settings_file") is True,
                          "resolutions": isinstance(raw.get("capabilities"), dict)
-                         and raw["capabilities"].get("resolutions") is True},
+                         and raw["capabilities"].get("resolutions") is True,
+                         # Bridge 1.25.0: ``capabilities.starts`` - CONTROL_WATCH and
+                         # CONTROL_STARTED, a run announced before it takes the card.
+                         "starts": isinstance(raw.get("capabilities"), dict)
+                         and raw["capabilities"].get("starts") is True},
         **_activity(raw),
         "hold": raw.get("hold") if raw.get("hold") in HOLD_STATES else "",
     }

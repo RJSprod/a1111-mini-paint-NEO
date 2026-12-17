@@ -915,6 +915,24 @@ or a key of its answer leaves the entry unlisted or the press unanswered, with n
 `docs/clipboard/CONTRACTS.md` has the shape, `PLUS_STAND_IN_JS` in `tests/browser_clipboard.py`
 stands in for it, and that repository's `tests/test_plus_from_page_page.py` drives the real one.
 
+A fifteenth is shared since 2026-12-17, and it is this extension's: **`minipaint_neo.wangp.starts`**
+(bridge 1.25.0, `capabilities.starts`). ModelSwitchRefiner's language model has two sizes on
+WanGP's card - the whole card while WanGP has nothing to do, a share under WanGP's peak for the
+model it runs while it has work - and the user wants the switch the moment a run needs the card
+and back the moment nothing is pending. The bridge wraps wgp's `acquire_main_GPU_ressources`, the
+one call every run makes before it loads anything, and holds the run there until Forge says the
+card is clear (`started`), for `ACK_SECONDS` at most and only while Forge is watching; Forge's
+module keeps one `watch` open on the control surface and hands `subscribe`'s listeners each
+`start` (with the run's model) and each change between `busy` and `idle`; `pending()` counts
+WanGP's worker, task and queue and Forge's own jobs still being prepared. Renaming the module, a
+function, `STARTS_VERSION`, an event's or `pending`'s key, or the two operations leaves that
+extension sizing its server to WanGP's session peak, as before, with nothing said;
+`docs/wangp/CONTRACTS.md` (*Bridge 1.25.0*) has it and `tests/test_wangp_starts.py` holds it.
+The wrapper was read against WanGP's `wgp.py` (it imports `acquire_main_GPU_ressources` into
+its own globals, which is where the wrapper goes) and run only against stand-ins: if a run is
+not announced, WanGP's console's `starts:` line says whether the wrapper went in, and
+`minipaintWanGP` has nothing to do with it - it is all server side.
+
 The Clipboard's own presses - the tab's Add to Queue and the gallery popup's
 Generate - are gated since 2026-10-03 by `clipboard/targets.py`: WanGP running,
 the bridge answering the model check (bridge 1.13.0, `control.model`), the page

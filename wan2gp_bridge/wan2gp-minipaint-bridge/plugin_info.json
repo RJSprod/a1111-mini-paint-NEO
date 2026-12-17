@@ -1,8 +1,8 @@
 {
   "name": "wan2gp-minipaint-bridge",
   "display_name": "Mini Paint Bridge",
-  "version": "1.24.0",
-  "bridge_version": "1.24.0",
+  "version": "1.25.0",
+  "bridge_version": "1.25.0",
   "type": "extension",
   "enabled": true,
   "entry": "plugin.py",
@@ -38,6 +38,7 @@
     "settings_flush",
     "settings_load",
     "start",
+    "starts",
     "studio_chat",
     "studio_video",
     "theme",

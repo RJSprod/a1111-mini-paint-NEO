@@ -107,8 +107,9 @@ FAMILIES = {
     "ltx25": "ltx25",
 }
 
-#: How many LoRAs a macro may carry into a job, and how long a name may be.
-MAX_LORAS = 12
+#: How long a LoRA's name may be. A macro carries as many LoRAs as it is given
+#: (2026-12-18, the user's word: "macro should support whatever i set. No limit!"):
+#: twelve until then, past which a WanGP macro's LoRAs were dropped without a word.
 MAX_LORA_NAME = 200
 #: How long one LoRA's multiplier may be: a value a step for every step of three
 #: phases of a long run is well inside it.
@@ -209,8 +210,6 @@ def loras_of(settings: typing.Mapping[str, typing.Any]) -> typing.List[dict]:
     words = multiplier_tokens((settings or {}).get("loras_multipliers"))[0]
     found = []
     for index, name in enumerate(names):
-        if len(found) >= MAX_LORAS:
-            break
         if not isinstance(name, str) or not name:
             continue
         word = words[index] if index < len(words) else DEFAULT_MULTIPLIER
@@ -453,7 +452,7 @@ def _clean_loras(loras: typing.Any,
         raise IntegrationError(errors.REQUEST_INVALID, "loras is a list")
     known = list(known or ())
     kept = []
-    for index, item in enumerate(list(loras)[:MAX_LORAS]):
+    for index, item in enumerate(list(loras)):
         if not isinstance(item, dict):
             raise IntegrationError(errors.REQUEST_INVALID, "a LoRA is an object")
         name = str(item.get("name") or "").strip()

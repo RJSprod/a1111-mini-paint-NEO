@@ -216,9 +216,12 @@ def parsing_checks(r: Results) -> None:
             and macros.size_of({}) is None and macros.size_of({"resolution": "8x8"}) is None)
     r.check("nor is a side off the scale a job may be given",
             macros.size_of({"resolution": "16x16"}) is None and macros.size_of({"resolution": "99999x480"}) is None)
-    many = {"activated_loras": [f"l{index}.safetensors" for index in range(macros.MAX_LORAS + 3)],
+    # No limit on a macro's LoRAs (2026-12-18): twelve were read until then.
+    many = {"activated_loras": [f"l{index}.safetensors" for index in range(30)],
             "loras_multipliers": ""}
-    r.check("no more LoRAs are read than a macro may carry", len(macros.loras_of(many)) == macros.MAX_LORAS)
+    r.check("every LoRA the form activates is read, however many", len(macros.loras_of(many)) == 30)
+    given = [{"name": f"l{index}.safetensors", "weight": 0.5} for index in range(30)]
+    r.check("and a job carries every LoRA it is given", len(macros._clean_loras(given)) == 30)
     found = macros.loras_of(SETTINGS)
     r.check("each LoRA keeps its multiplier as WanGP reads it, and its first number as its weight",
             found == [{"name": "motion.safetensors", "weight": 1.0, "multiplier": "1.0;0.6"},

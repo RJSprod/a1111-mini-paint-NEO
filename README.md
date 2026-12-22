@@ -40,7 +40,7 @@ It has to be installed, and Forge started once with it, **before** the update: F
 before it loads any extension, so a copy cannot be made afterwards.
 
 1. Update this extension and start Forge once on the version you have. The console says
-   *a copy of Forge's settings is kept*, and Settings → Forge settings backup lists it.
+   *a copy of Forge's settings is kept*, and Settings → Forge settings backup lists it, with how many settings you changed.
 2. Update Forge.
 3. When it stops and asks, delete `config.json` and `ui-config.json`, then start it again. The
    newest copy goes back by itself and the console says so. For a new Forge folder instead,
@@ -52,7 +52,12 @@ The copies are zips in `<Forge data path>/a1111-mini-paint-NEO/forge-settings/`:
 as the files change, twenty for each version of Forge. They hold whatever Forge's settings hold,
 file paths and any keys included, so treat one as you would `config.json`.
 
-- UI Presets keep their old names (*krea*, *xl*), so anything filed under a preset still finds it.
+- Only what you changed goes back. Forge writes its own defaults into those files too, so each copy
+  also records what they were, and a setting still at its default is left to the new version. A copy
+  made before this was added (2026-12-22) cannot tell and goes back whole, which is why step 1 is
+  worth doing again after updating this extension.
+- A UI Preset you changed takes the new version's name (*krea* is *Krea-2-Turbo*); the others stay as
+  the new version ships them.
 - A preset, option or slider end the new version no longer has is left out.
 - Nothing goes back by itself over settings that are there, after a reset on the same version, or
   into a version of Forge this extension has not been checked with. Settings → Forge settings

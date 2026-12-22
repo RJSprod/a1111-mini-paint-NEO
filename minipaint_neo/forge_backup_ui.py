@@ -23,14 +23,19 @@ NOTICE_HTML = (
     "A copy of the files Forge keeps its settings in - config.json, ui-config.json, your UI Presets, "
     "styles and user.css - is made at every start and refreshed as they change. When an update makes "
     "Forge ask for config.json and ui-config.json to be deleted, delete them and start Forge: the "
-    "newest copy is put back by itself, in the new version's format. For a new Forge folder instead, "
+    "newest copy is put back by itself, in the new version's format, and only what you changed: a "
+    "setting you never touched is the new Forge's own. For a new Forge folder instead, "
     f"move the <code>{forge_backup.DIRECTORY_NAME}</code> folder across from the old one first."
 )
 
 
 def _label(found: forge_backup.Backup) -> str:
     release = found.release or found.uid or "unknown version"
-    return f"{found.taken} - Forge {release} - {len(found.config)} settings"
+    count = f"{len(found.config)} settings"
+    if found.defaults.get("options") and found.defaults.get("ui"):
+        mine = len(forge_backup.only_changed(found.options, {forge_backup.UID_KEY: found.uid}))
+        count = f"{mine + len(found.page)} settings you changed"
+    return f"{found.taken} - Forge {release} - {count}"
 
 
 def _choices(target: forge_backup.Host) -> typing.List[typing.Tuple[str, str]]:
@@ -126,5 +131,6 @@ def on_ui_settings() -> None:
 
 
 def register(script_callbacks: typing.Any) -> None:
+    script_callbacks.on_before_ui(forge_backup.on_before_ui)
     script_callbacks.on_ui_settings(on_ui_settings)
     script_callbacks.on_app_started(forge_backup.on_app_started)

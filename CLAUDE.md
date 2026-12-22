@@ -497,8 +497,14 @@ the files at every start and as they change, and `preload.py` - the one hook aft
 before Forge reads its options and presets - puts the newest copy back. 2.34 also dropped every
 per-architecture option (`krea_t2i_step`, `forge_checkpoint_krea`) for `presets/overrides.json` and
 `forge_preset_models`, and `opts.forge_preset` is now a preset's *name* ("Krea-2-Turbo"), not its
-architecture: the restore keeps the architectures as names, because ModelSwitchRefiner files its
-LoRA folders under them. `KNOWN_UIDS` lists the versions a restore was checked with; a new one is
+architecture: the restore files each preset's models under the new name, and ModelSwitchRefiner
+looks the architecture up itself (`architecture_of`). **Only what the user changed goes back**
+(2026-12-22, "I only want the settings i configured to be brought back, not the defaults"): Forge
+writes every default into both files, so each copy also records the running Forge's own defaults -
+the options' from `data_labels`, the page's by running `UiLoadsave.add_component` once on an empty
+file as each control registers - and `convert` drops what equals them. A copy without them goes
+back whole. A checking config must hold values Forge really writes: a checkpoint is its file name
+with no hash, and a precision is one of `forge_unet_storage_dtype_options`. `KNOWN_UIDS` lists the versions a restore was checked with; a new one is
 added only after checking the conversion against it.
 
 **The heartbeat cannot see WanGP's own connection.** `PING` is answered by the

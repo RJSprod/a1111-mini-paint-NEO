@@ -69,6 +69,8 @@ UI_CONFIG = {
     "txt2img/Width/maximum": 2048,
     "img2img/Denoising/maximum": 2048,
     "txt2img/Height/maximum": 3072,
+    "img2img/Resize mode/value": "Just resize (latent upscale)",
+    "img2img/Resize mode/visible": True,
     "txt2img/Hires sampling method/value": "Heun",
     "txt2img/Hires schedule type/value": "Use same scheduler",
     "customscript/image_stitch.py/txt2img/Maximum Side Length/value": 1536,
@@ -256,9 +258,9 @@ def convert_checks(r: Results, tmp: pathlib.Path) -> None:
     presets = _get(target.presets / "overrides.json")
     builtin = {preset["arch"]: preset for preset in _get(BUILTIN)}
 
-    r.check("every preset keeps the name it had", {p["name"] for p in presets.values()} == set(builtin)
-            and all(arch == p["arch"] for arch, p in presets.items()))
-    r.check("so the selected one is still selected", config["forge_preset"] == "krea")
+    r.check("every preset has the new version's name", all(
+        arch == p["arch"] and p["name"] == builtin[arch]["name"] for arch, p in presets.items()))
+    r.check("and the selected one is still selected, by it", config["forge_preset"] == "Krea-2-Turbo")
     krea, xl = presets["krea"], presets["xl"]
     r.check("a changed value is carried", krea["t2i"]["step"] == 12 and krea["i2i"]["cfg"] == 2.5)
     r.check("over the default the old version had", krea["t2i"]["scheduler"] == "Simple" and xl["t2i"]["cfg"] == 4.5)
@@ -276,10 +278,11 @@ def convert_checks(r: Results, tmp: pathlib.Path) -> None:
             {**presets["moss"], "name": "", "hr": 0} == {**builtin["moss"], "name": "", "hr": 0})
 
     models = config["forge_preset_models"]
-    r.check("each preset's model, modules and precision", models["krea"] == {
+    r.check("each preset's model, modules and precision", models["Krea-2-Turbo"] == {
         "checkpoint": "krea2.safetensors", "modules": CONFIG["forge_additional_modules_krea"], "dtype": "float8-e4m3fn"})
-    r.check("and one that had only a checkpoint", models["xl"] == {"checkpoint": "illustrious.safetensors", "dtype": "Automatic"})
-    r.check("a preset Forge dropped goes with it", "ernie" not in models and "ernie" not in presets)
+    r.check("and one that had only a checkpoint", models["SDXL"] == {"checkpoint": "illustrious.safetensors", "dtype": "Automatic"})
+    r.check("a preset Forge dropped goes with it", "ernie" not in presets
+            and set(models) <= {p["name"] for p in builtin.values()})
     r.check("no old preset option is left behind", not [k for k in config if fb._OLD_PRESET_KEY.match(k)])
     r.check("an option that only looks like one is", config["sd_vae_something"] == "kept"
             and config["sd_model_checkpoint"] == "krea2.safetensors")
@@ -291,8 +294,15 @@ def convert_checks(r: Results, tmp: pathlib.Path) -> None:
     r.check("one the user moved does", ui_config["txt2img/Height/maximum"] == 3072
             and ui_config["img2img/Denoising/maximum"] == 2048)
 
+    r.check("Img2Img's resize mode, by its new name", ui_config["img2img/Resize Mode/value"] == "Latent Upscale"
+            and ui_config["img2img/Resize Mode/visible"] is True
+            and not [key for key in ui_config if key.startswith("img2img/Resize mode/")], str(ui_config))
+    r.check("a Forge that kept both follows the new one", fb.convert_ui_config({
+        "img2img/Resize mode/value": "Just resize", "img2img/Resize Mode/value": "Resize and Fill",
+    }) == {"img2img/Resize Mode/value": "Resize and Fill"})
+
     def carried(**changes) -> dict:
-        return fb.convert_config({**CONFIG, **changes}, {}, {}, list(builtin), NEW)
+        return fb.convert_config({**CONFIG, **changes}, {}, {}, {arch: p["name"] for arch, p in builtin.items()}, NEW)
 
     r.check("ERNIE selected falls to Forge's first", "forge_preset" not in carried(forge_preset="ernie"))
     r.check("the accordion off", carried(quicksettings_accordion=False)["quicksettings_accordion"] == "Off")
@@ -301,6 +311,136 @@ def convert_checks(r: Results, tmp: pathlib.Path) -> None:
     before = copy.deepcopy(CONFIG)
     carried()
     r.check("converting changes nothing it was given", CONFIG == before)
+
+
+#: Beside CONFIG: what nobody touched, as Forge writes it to the file anyway.
+UNTOUCHED = {"jpeg_quality": 80, "save_it": True, "one": 1, "listed": ["a"], "krea_i2i_step": 8, "zit_t2i_step": 9}
+OPTION_DEFAULTS = {
+    **UNTOUCHED, **EFFECTIVE, "outdir_samples": "", "minipaint_brush_size": 4, "forge_preset": "sd",
+    "krea_t2i_step": 8, "krea_i2i_cfg": 1.0, "xl_t2i_width": 1024, "zit_show_shift": True,
+    "forge_unet_storage_dtype_xl": "Automatic", "forge_checkpoint_krea": None,
+}
+UI_DEFAULTS = {
+    "txt2img/Prompt/value": "", "txt2img/Width/maximum": 2048, "img2img/Denoising/maximum": 1,
+    "txt2img/Height/maximum": 2048, "img2img/Resize mode/value": "Crop and resize", "img2img/Resize mode/visible": True,
+    "txt2img/Hires sampling method/value": "Use same sampler", "txt2img/Hires schedule type/value": "Use same scheduler",
+    "customscript/image_stitch.py/txt2img/Maximum Side Length/value": 1024, "txt2img/CFG Scale/step": 0.5,
+}
+
+
+def changed_only_checks(r: Results, tmp: pathlib.Path) -> None:
+    """What was never touched stays the new Forge's own."""
+
+    def updated(name: str, config: dict, ui_config: dict) -> tuple:
+        root = tmp / name
+        old = _forge(root, OLD, "2.29")
+        _put(old.config, config)
+        _put(old.ui_config, ui_config)
+        keeper = _start(old)
+        keeper.effective = {**EFFECTIVE, "krea_i2i_step": 8, "zit_t2i_step": 9}
+        keeper.defaults = {"options": OPTION_DEFAULTS, "ui": UI_DEFAULTS}
+        keeper.capture()
+        _start(old)  # the next start, before Forge has said its defaults again
+        target = _update(root)
+        _start(target)
+        return _get(target.config), _get(target.presets / "overrides.json"), _get(target.ui_config), target
+
+    ui = {**UI_DEFAULTS, **UI_CONFIG, "txt2img/Gone Label/value": 3}
+    config, presets, page, target = updated("mine", {**CONFIG, **UNTOUCHED}, ui)
+    r.check("a setting nobody touched is not written", not set(UNTOUCHED) & set(config), str(config))
+    r.check("one somebody changed is", config["outdir_samples"] == "D:/pictures" and config["minipaint_brush_size"] == 40)
+    r.check("one with no default known is kept", config["sd_vae_something"] == "kept")
+    r.check("a preset's changed values are carried", presets["krea"]["t2i"]["step"] == 12
+            and presets["krea"]["i2i"]["cfg"] == 2.5 and presets["xl"]["t2i"]["width"] == 1216)
+    builtin = {preset["arch"]: preset for preset in _get(BUILTIN)}
+    r.check("beside the new version's own", presets["xl"]["t2i"]["cfg"] == builtin["xl"]["t2i"]["cfg"]
+            and presets["xl"]["t2i"].get("shift") == builtin["xl"]["t2i"].get("shift")
+            and presets["krea"]["i2i"]["step"] == builtin["krea"]["i2i"]["step"])
+    r.check("the page's own likewise", page == {
+        "img2img/Denoising/maximum": 2048, "txt2img/Height/maximum": 3072, "txt2img/Hires sampling method/value": "Heun",
+        "customscript/image_stitch.py/txt2img/Maximum Side Length/value": 1536, "txt2img/Gone Label/value": 3,
+        "img2img/Resize Mode/value": "Latent Upscale"}, str(page))
+    r.check("a precision nobody chose is not the preset's", "dtype" not in config["forge_preset_models"]["SDXL"])
+
+    config, presets, page, _ = updated("one", {**UNTOUCHED, "VERSION_UID": OLD, "forge_preset": "sd", "zit_t2i_step": 12}, UI_DEFAULTS)
+    r.check("one changed preset is one preset written", list(presets) == ["zit"] and presets["zit"]["t2i"]["step"] == 12
+            and {**presets["zit"], "t2i": 0} == {**builtin["zit"], "t2i": 0})
+    r.check("and nothing else is", config == {"VERSION_UID": NEW} and page == {}, str((config, page)))
+
+    root = tmp / "hidden"
+    old = _forge(root, OLD, "2.29")
+    _put(old.config, CONFIG)
+    keeper = _start(old)
+    for drawn in ({"extras/A/value": 1, "x/B/value": 2}, {"x/B/value": 3}):
+        keeper.defaults = {"options": {}, "ui": drawn}
+        keeper.capture()
+    r.check("a control this run did not draw keeps the default the last one had",
+            fb.backups(old)[0].defaults["ui"] == {"extras/A/value": 1, "x/B/value": 3})
+
+    r.check("a checkbox is not a number", fb.only_changed({"a": True, "b": 1, "c": 2.0}, {"a": 1, "b": True, "c": 2})
+            == {"a": True, "b": 1})
+
+    class Info:
+        def __init__(self, default):
+            self.default = default
+
+    opts = types.SimpleNamespace(data_labels={"a": Info((1, 2)), "b": Info(object()), "c": Info(None)})
+    r.check("Forge's defaults as its file would hold them", fb.option_defaults(opts) == {"a": [1, 2], "c": None})
+
+
+def page_default_checks(r: Results) -> None:
+    """The page's defaults, from Forge's own way of filing them."""
+
+    class UiLoadsave:
+        def __init__(self, filename):
+            self.ui_settings = {"txt2img/Steps/value": 33}
+            self.component_mapping = {}
+            self.finalized_ui = False
+
+        def add_component(self, path, component):
+            assert not self.finalized_ui
+            if component.value == "broken":
+                raise ValueError("broken")
+            key = f"{path}/value"
+            saved = self.ui_settings.get(key)
+            if saved is None:
+                self.ui_settings[key] = component.value
+            else:
+                component.value = saved
+            self.component_mapping[key] = component
+
+    fake = types.ModuleType("modules.ui_loadsave")
+    fake.UiLoadsave = UiLoadsave
+    package = types.ModuleType("modules")
+    package.ui_loadsave = fake
+    before = {name: sys.modules.get(name) for name in ("modules", "modules.ui_loadsave")}
+    sys.modules.update({"modules": package, "modules.ui_loadsave": fake})
+    wrapped = None
+    try:
+        for turn in ("first", "reloaded"):
+            fb.on_before_ui()
+            r.check(f"Forge's method is wrapped once ({turn})", wrapped in (None, UiLoadsave.add_component))
+            wrapped = UiLoadsave.add_component
+            page = UiLoadsave("ui-config.json")
+            steps, twin, other = (types.SimpleNamespace(value=value) for value in (20, 25, 7))
+            page.add_component("txt2img/Steps", steps)
+            page.add_component("txt2img/Steps", twin)
+            page.add_component("txt2img/Seed", other)
+            r.check(f"the page's defaults are what Forge drew ({turn})",
+                    fb._ui_defaults == {"txt2img/Steps/value": 20, "txt2img/Seed/value": 7}, str(fb._ui_defaults))
+            r.check(f"and Forge's own work is as it was ({turn})", steps.value == twin.value == 33 and other.value == 7
+                    and page.ui_settings == {"txt2img/Steps/value": 33, "txt2img/Seed/value": 7}
+                    and page.component_mapping["txt2img/Seed/value"] is other)
+        try:
+            page.add_component("x", types.SimpleNamespace(value="broken"))
+            r.check("what Forge raises is still raised", False)
+        except ValueError:
+            r.check("what Forge raises is still raised", True)
+    finally:
+        for name, module in before.items():
+            sys.modules.pop(name, None)
+            if module is not None:
+                sys.modules[name] = module
 
 
 def request_checks(r: Results, tmp: pathlib.Path) -> None:
@@ -433,8 +573,9 @@ def run() -> Results:
     try:
         with tempfile.TemporaryDirectory() as folder:
             tmp = pathlib.Path(folder)
-            for checks in (copy_checks, update_checks, convert_checks, request_checks, panel_checks, preload_checks):
+            for checks in (copy_checks, update_checks, convert_checks, changed_only_checks, request_checks, panel_checks, preload_checks):
                 checks(r, tmp)
+            page_default_checks(r)
     finally:
         fb._keeper = None
     return r

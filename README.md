@@ -30,6 +30,34 @@ can stop the Mini Paint tab loading — see [The WanGP tab](#the-wangp-tab).
 
 Extensions → Install from URL → this repository's URL → Install → Reload UI.
 
+## Forge's settings, kept through an update
+
+Forge Neo 2.34 will not start on the settings of an earlier version: it stops and asks for
+`config.json` and `ui-config.json` to be deleted, and it keeps its UI Presets in a new format.
+This extension keeps a copy of those files and puts them back in the new version's format.
+
+It has to be installed, and Forge started once with it, **before** the update: Forge stops
+before it loads any extension, so a copy cannot be made afterwards.
+
+1. Update this extension and start Forge once on the version you have. The console says
+   *a copy of Forge's settings is kept*, and Settings → Forge settings backup lists it.
+2. Update Forge.
+3. When it stops and asks, delete `config.json` and `ui-config.json`, then start it again. The
+   newest copy goes back by itself and the console says so. For a new Forge folder instead,
+   install this extension there and move the `a1111-mini-paint-NEO` folder across from the old
+   one before the first start.
+
+The copies are zips in `<Forge data path>/a1111-mini-paint-NEO/forge-settings/`: `config.json`,
+`ui-config.json`, the UI Presets, `styles.csv` and `user.css`. One is kept for each run, refreshed
+as the files change, twenty for each version of Forge. They hold whatever Forge's settings hold,
+file paths and any keys included, so treat one as you would `config.json`.
+
+- UI Presets keep their old names (*krea*, *xl*), so anything filed under a preset still finds it.
+- A preset, option or slider end the new version no longer has is left out.
+- Nothing goes back by itself over settings that are there, after a reset on the same version, or
+  into a version of Forge this extension has not been checked with. Settings → Forge settings
+  backup puts any copy back at the next start.
+
 ## The Canvas
 
 ```
@@ -1162,6 +1190,9 @@ Renaming it is the only fix.
 
 ```
 scripts/mini_paint.py            entry point: registers the callbacks, nothing else
+preload.py                       puts Forge's settings back after an update, before Forge reads them
+minipaint_neo/forge_backup.py    the copy of Forge's settings, the restore and the 2.34 conversion
+minipaint_neo/forge_backup_ui.py Settings → Forge settings backup
 minipaint_neo/
     settings.py                  Settings -> miniPaint / Canvas
     router.py                    builds exactly one frontend, with the fallbacks

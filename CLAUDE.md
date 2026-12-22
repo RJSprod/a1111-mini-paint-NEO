@@ -12,7 +12,7 @@ because it was learned the hard way.
 ```
 pip install -r tests/requirements.txt
 python -m playwright install chromium
-python tests/run.py                    # 38 suites; every one must run
+python tests/run.py                    # 40 suites; every one must run
 python tests/run.py --affected         # while working: only the suites a change reaches
 ```
 
@@ -488,6 +488,18 @@ answer and every task it validates or submits (`control.FORM_STATE_KEYS`, `task_
 a macro frozen before is sent clean with no bridge to reinstall. A key WanGP's form gains later
 that the check refuses will read the same way, named in the check's sentence; the tuple is where
 it goes. `form_state_checks` in `tests/test_clipboard_executor.py` stands in for v21.10's check.
+
+**Forge's version gate runs before any extension does.** `launch_utils.verify_version` compares
+`config.json`'s `VERSION_UID` with Forge's own and exits, asking for `config.json` and
+`ui-config.json` to be deleted; it did so between 2.29 and 2.34 (2026-12-11). No extension code
+has run by then, so nothing can be saved *after* an update: `minipaint_neo/forge_backup.py` copies
+the files at every start and as they change, and `preload.py` - the one hook after the gate and
+before Forge reads its options and presets - puts the newest copy back. 2.34 also dropped every
+per-architecture option (`krea_t2i_step`, `forge_checkpoint_krea`) for `presets/overrides.json` and
+`forge_preset_models`, and `opts.forge_preset` is now a preset's *name* ("Krea-2-Turbo"), not its
+architecture: the restore keeps the architectures as names, because ModelSwitchRefiner files its
+LoRA folders under them. `KNOWN_UIDS` lists the versions a restore was checked with; a new one is
+added only after checking the conversion against it.
 
 **The heartbeat cannot see WanGP's own connection.** `PING` is answered by the
 script in the WanGP document itself, on the spot and never through Gradio, and

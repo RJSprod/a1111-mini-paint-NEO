@@ -29,6 +29,18 @@ script_callbacks.on_app_started(send_log.on_app_started)
 # because everything else's page-load hook asks for one.
 script_callbacks.on_app_started(lambda _demo, app: assets.install(app))
 
+# Forge's own settings, kept through an update that asks for them to be
+# deleted. The half that writes them back is preload.py's; this is the copy
+# made while Forge runs, and its section of the Settings page.
+try:
+    from minipaint_neo import forge_backup_ui  # noqa: E402
+
+    forge_backup_ui.register(script_callbacks)
+except Exception as _backup_error:  # pragma: no cover - depends on the host
+    from minipaint_neo import scrub  # noqa: E402
+
+    scrub.console(f"the Forge settings backup did not load ({_backup_error}); Mini Paint is unaffected.")
+
 # The Canvas's own route: a display copy by its opaque id. Contained like
 # every other registration - the canvas keeps sending embedded copies if it
 # cannot be added, which is what it did before the route existed.

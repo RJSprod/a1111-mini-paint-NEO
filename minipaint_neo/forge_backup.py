@@ -127,6 +127,15 @@ _OLD_LIMITS = {
     "txt2img/Distilled CFG Scale/minimum": 1.0,
     "txt2img/Hires Distilled CFG Scale/minimum": 1.0,
 }
+#: 2.34 wrote Img2Img's resize modes, and their label, with other capitals. A
+#: default saved under the old ones is read by nothing.
+_RESIZE_MODE, _NEW_RESIZE_MODE = "img2img/Resize mode", "img2img/Resize Mode"
+_RESIZE_MODES = {
+    "Just resize": "Just Resize",
+    "Crop and resize": "Crop and Resize",
+    "Resize and fill": "Resize and Fill",
+    "Just resize (latent upscale)": "Latent Upscale",
+}
 _STITCH_SIDE = "customscript/image_stitch.py/{tab}/Maximum Side Length/value"
 _STITCH_SIDE_DEFAULT = 1024
 
@@ -495,7 +504,12 @@ def convert_config(old: dict, effective: dict, ui_config: dict, archs: typing.Se
 
 
 def convert_ui_config(old: dict) -> dict:
-    return {key: value for key, value in old.items() if _OLD_LIMITS.get(key, object()) != value}
+    new = {key: value for key, value in old.items() if _OLD_LIMITS.get(key, object()) != value}
+    for field in ("value", "visible"):
+        kept = new.pop(f"{_RESIZE_MODE}/{field}", None)
+        if kept is not None:
+            new.setdefault(f"{_NEW_RESIZE_MODE}/{field}", _RESIZE_MODES.get(kept, kept) if field == "value" else kept)
+    return new
 
 
 def convert(backup: Backup, target: Host) -> typing.Dict[str, bytes]:

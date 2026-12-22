@@ -69,6 +69,8 @@ UI_CONFIG = {
     "txt2img/Width/maximum": 2048,
     "img2img/Denoising/maximum": 2048,
     "txt2img/Height/maximum": 3072,
+    "img2img/Resize mode/value": "Just resize (latent upscale)",
+    "img2img/Resize mode/visible": True,
     "txt2img/Hires sampling method/value": "Heun",
     "txt2img/Hires schedule type/value": "Use same scheduler",
     "customscript/image_stitch.py/txt2img/Maximum Side Length/value": 1536,
@@ -290,6 +292,13 @@ def convert_checks(r: Results, tmp: pathlib.Path) -> None:
     r.check("a slider's old end does not come back", "txt2img/Width/maximum" not in ui_config)
     r.check("one the user moved does", ui_config["txt2img/Height/maximum"] == 3072
             and ui_config["img2img/Denoising/maximum"] == 2048)
+
+    r.check("Img2Img's resize mode, by its new name", ui_config["img2img/Resize Mode/value"] == "Latent Upscale"
+            and ui_config["img2img/Resize Mode/visible"] is True
+            and not [key for key in ui_config if key.startswith("img2img/Resize mode/")], str(ui_config))
+    r.check("a Forge that kept both follows the new one", fb.convert_ui_config({
+        "img2img/Resize mode/value": "Just resize", "img2img/Resize Mode/value": "Resize and Fill",
+    }) == {"img2img/Resize Mode/value": "Resize and Fill"})
 
     def carried(**changes) -> dict:
         return fb.convert_config({**CONFIG, **changes}, {}, {}, list(builtin), NEW)

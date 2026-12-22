@@ -873,7 +873,7 @@ def older_bridge_checks(r: Results) -> None:
     old = protocol.normalize_control_hello({"ok": True, "control_version": 1, "bridge_version": "1.11.0"})
     r.check("a hello without the capability reads as a bridge that cannot hold",
             old["capabilities"] == {"hold": False, "model": False, "validate": False, "queue_many": False, "progress": False,
-                                    "settings_file": False, "resolutions": False},
+                                    "settings_file": False, "resolutions": False, "starts": False},
             str(old["capabilities"]))
     r.check("and its hold word is empty - it did not say - never 'none'", old["hold"] == "", repr(old["hold"]))
     r.check("the control version did not move, so everything else an older bridge does still works",

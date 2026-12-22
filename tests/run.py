@@ -47,6 +47,10 @@ SUITES = [
     # What every writer in the extension is allowed to put on a screen or in a
     # file. Ahead of the WanGP suites because it is the rule they all obey.
     "test_logging_privacy",
+    # Forge's settings through an update that asks for them to be deleted: the
+    # copy, when it goes back by itself and when it must not, and the old
+    # format carried into Forge 2.34's.
+    "test_forge_backup",
     # The event spine the integrations below are moving onto: the cursor, the
     # bounded replay, the targeted advisory event, and the presence grace that
     # keeps a remote browser's turn across a dropped connection.

@@ -965,6 +965,13 @@ A swipe of any length is not a tap. The keys, while the view is open on the slid
 
 Until 2026-12-01 ↑/↓ stepped through the list and ←/→ were a frame each way.
 
+The keys are the view's **while it is on screen**. Left open behind another of Forge's tabs it
+takes none, and beside it a key pressed in a text box is that box's, one inside a shadow root
+included: the box is read off the event's path (`pressedIn`), because the document's listener
+is told only the root's host. Until 2026-12-26 a slideshow left open took Space, F, K, L, M,
+comma and full stop out of what was typed in ModelSwitchRefiner's Conversation+, with F going
+full screen.
+
 ### Full screen, swiped through
 
 Asked for on 2026-11-19: "the ability to make the videos and view output full screen. Right now,

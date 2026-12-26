@@ -3794,6 +3794,119 @@ def check_the_player_answers_taps_swipes_and_the_dpad(r: Results, page) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def check_an_open_view_takes_no_keys_from_another_tab(r: Results, page) -> None:
+    """Reported on 2026-12-26: "i cannot type certain keys ...
+    abcdeghijnopqrstuvwxyz ... If i just press "f" it doesnt type, but it
+    toggle full screen on and off ... space bar also does not work".
+
+    View Outputs left open on its slideshow, and words typed in Conversation+,
+    whose box is in a shadow root: the document's listener is told the root's
+    host, a div, so the box did not read as one. Typed here on another of
+    Forge's tabs, and again beside the view itself, where only the event's
+    path says where the key was pressed. The view's own keys still work, and
+    so does its delete dialog's hold on Tab, on its own tab alone.
+    """
+    from minipaint_neo.clipboard import config as clip_config
+    from minipaint_neo.clipboard import outputs
+
+    if not _ffmpeg():
+        r.check("a real clip can be made for the open view's key checks", False, "no ffmpeg found")
+        return
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="minipaint-keys-"))
+    words = "abcdefghijklmnopqrstuvwxyz FKLM, one. <two>"
+    tab = """name => { const b = Array.from(document.querySelectorAll('#tabs > .tab-nav > button'))
+        .find((one) => one.textContent.trim() === name); if (b) { b.click(); } return !!b; }"""
+    muted = "() => document.querySelector('.minipaint-clip-output-stage-media').muted"
+
+    def typed():
+        page.evaluate("""() => { const b = document.getElementById('keys-room').shadowRoot.querySelector('textarea');
+            b.value = ''; b.focus(); window.__fullAsked = 0; }""")
+        page.keyboard.type(words)
+        return page.evaluate("""() => ({ text: document.getElementById('keys-room').shadowRoot.querySelector('textarea').value,
+            full: window.__fullAsked })""")
+
+    try:
+        try:
+            _seed_outputs(folder, 1, kind="webm", request_id=PLAYER_REQUEST, job_id="c" * 16)
+        except Exception as error:
+            r.check("the clip for the open view's key checks was made", False, f"{type(error).__name__}: {error}")
+            return
+        # A room as Conversation+ has one, over the page so it can be typed in
+        # on any tab; and full screen counted rather than taken.
+        page.evaluate("""() => {
+            const host = document.createElement('div');
+            host.id = 'keys-room';
+            host.style.cssText = 'position: fixed; right: 0; bottom: 0; z-index: 9999;';
+            host.attachShadow({ mode: 'open' }).innerHTML = '<textarea></textarea>';
+            document.body.appendChild(host);
+            window.__fullOwn = Element.prototype.requestFullscreen;
+            window.__fullAsked = 0;
+            Element.prototype.requestFullscreen = function () { window.__fullAsked += 1; return Promise.resolve(); };
+        }""")
+        _open_outputs_on(page, "clip000.webm")
+        _video_ready(page)
+        before = page.evaluate(muted)
+
+        beside = typed()
+        r.check("beside the open slideshow, every letter typed in a box inside a shadow root is typed",
+                beside == {"text": words, "full": 0}, str(beside))
+
+        there = page.evaluate(tab, "Mini Paint")
+        page.wait_for_timeout(500)
+        away = typed()
+        r.check("on another of Forge's tabs, with the slideshow left open, every letter is typed and F is no full screen",
+                there and away == {"text": words, "full": 0}, str(away))
+        # No box at all: the keys are still not the hidden view's.
+        page.evaluate("""() => { document.activeElement && document.activeElement.blur(); window.__fullAsked = 0; }""")
+        page.keyboard.press("f")
+        page.keyboard.press("m")
+        page.keyboard.press("Escape")
+        left = page.evaluate("() => ({ full: window.__fullAsked, view: window.minipaintClipboard.debug().outputs.view })")
+        r.check("and with nothing to type in, F, M and Escape do nothing to the hidden view",
+                left == {"full": 0, "view": "slideshow"} and page.evaluate(muted) == before, str(left))
+
+        page.evaluate(tab, "Clipboard")
+        # The slideshow again, should the Escape above have reached it.
+        page.evaluate("() => window.minipaintClipboard.setOutputsView('slideshow')")
+        page.wait_for_timeout(500)
+        _video_ready(page)
+        page.evaluate("() => { document.activeElement && document.activeElement.blur(); window.__fullAsked = 0; }")
+        page.keyboard.press("m")
+        page.keyboard.press("f")
+        r.check("back on the Clipboard, M and F are the player's again",
+                page.evaluate(muted) != before and page.evaluate("() => window.__fullAsked") == 1)
+        page.keyboard.press("m")
+
+        # The delete dialog keeps Tab between its buttons, on its own tab only.
+        prevented = """() => { const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            document.body.dispatchEvent(e); return e.defaultPrevented; }"""
+        page.click(".minipaint-clip-player-delete")
+        page.wait_for_selector(".minipaint-clip-confirm-cancel", state="visible", timeout=5000)
+        here = page.evaluate(prevented)
+        page.evaluate(tab, "Mini Paint")
+        page.wait_for_timeout(300)
+        elsewhere = page.evaluate(prevented)
+        page.evaluate(tab, "Clipboard")
+        page.wait_for_timeout(300)
+        r.check("the delete dialog holds Tab on its own tab, and leaves it alone on another",
+                here is True and elsewhere is False, str((here, elsewhere)))
+        page.keyboard.press("Escape")
+    finally:
+        page.evaluate("""() => {
+            const host = document.getElementById('keys-room');
+            if (host) { host.remove(); }
+            if (window.__fullOwn) { Element.prototype.requestFullscreen = window.__fullOwn; }
+            delete window.__fullOwn; delete window.__fullAsked;
+            localStorage.removeItem('minipaint-outputs-player:v1');
+            window.minipaintClipboard.setOutputsView('gallery');
+            window.minipaintClipboard.closeOutputs();
+        }""")
+        page.evaluate(tab, "Clipboard")
+        page.wait_for_timeout(300)
+        outputs.reset_for_tests()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def check_an_output_sends_its_settings_to_wangp(r: Results, page) -> None:
     """Asked for: "the ability to send a video from this view to wan2gp to
     load its settings! Using this option should be a new send button in the
@@ -7639,6 +7752,8 @@ def run() -> Results:
                      lambda: check_a_video_goes_full_screen_and_is_swiped_through(r, page)),
                     ("check_the_player_answers_taps_swipes_and_the_dpad",
                      lambda: check_the_player_answers_taps_swipes_and_the_dpad(r, page)),
+                    ("check_an_open_view_takes_no_keys_from_another_tab",
+                     lambda: check_an_open_view_takes_no_keys_from_another_tab(r, page)),
                     ("check_an_output_sends_its_settings_to_wangp", lambda: check_an_output_sends_its_settings_to_wangp(r, page)),
                     ("check_an_output_sends_its_prompt_and_loras_to_wangp",
                      lambda: check_an_output_sends_its_prompt_and_loras_to_wangp(r, page)),

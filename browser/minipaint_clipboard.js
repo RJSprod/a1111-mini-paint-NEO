@@ -2872,6 +2872,28 @@ window.minipaintClipboard = (function () {
         return !!(panel && panel.classList.contains(EDITOR_OPEN_CLASS));
     }
 
+    /** Open, and on the tab that is on screen: another of Forge's tabs hides
+     *  the panel, and leaves the view open in it. */
+    function outputsOnScreen() {
+        const panel = outputsPanel();
+        return outputsOpen() && panel.offsetWidth > 0 && panel.offsetHeight > 0;
+    }
+
+    /** The element a key was pressed in. A listener on the document is told
+     *  only the host of a shadow root as `event.target`, so the box inside
+     *  one - Conversation+'s, which is ModelSwitchRefiner's - is read off the
+     *  event's path. */
+    function pressedIn(event) {
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        return path[0] || event.target;
+    }
+
+    /** Is that somewhere words are typed? The player's own timeline is not. */
+    function typedIn(target) {
+        return !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""))
+            && !(target.classList && target.classList.contains("minipaint-clip-player-scrub"));
+    }
+
     /**
      * Stop the player and let go of the file.
      *
@@ -3380,12 +3402,7 @@ window.minipaintClipboard = (function () {
     /** The keys a player answers to while the view is open. */
     function playerKey(event) {
         const controls = S.outputs.controls;
-        if (!controls || !outputsOpen()) { return false; }
-        const target = event.target;
-        if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
-            && !(target.classList && target.classList.contains("minipaint-clip-player-scrub"))) {
-            return false;
-        }
+        if (!controls || !outputsOnScreen() || typedIn(pressedIn(event))) { return false; }
         // Left and right are the previous and the next video, the view's
         // (`outputsKey`); with Shift they are a second each way, and a frame
         // each way is , and . - the keys every web player gives it.
@@ -3744,7 +3761,8 @@ window.minipaintClipboard = (function () {
 
     function confirmKey(event) {
         const confirm = S.outputs.confirm;
-        if (!confirm) { return; }
+        // Another tab's keys, while the dialog waits behind it.
+        if (!confirm || !outputsOnScreen()) { return; }
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -6236,14 +6254,20 @@ window.minipaintClipboard = (function () {
         return O.reading;
     }
 
-    /** The keys the view answers to, heard first (captured) while it is open. */
+    /**
+     * The keys the view answers to, heard first (captured) while it is open.
+     *
+     * And on screen: the view stays open behind another of Forge's tabs, and
+     * its keys are that tab's then. Until 2026-12-26 they were still the
+     * view's, so a slideshow left open took Space, F, K, L, M, comma and full
+     * stop out of what was typed in Conversation+, F going full screen.
+     */
     function outputsKey(event) {
         const O = S.outputs;
         // The delete dialog has the keys while it is up (`confirmKey`).
-        if (O.confirm) { return; }
-        const target = event.target;
-        const typing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""))
-            && !(target.classList && target.classList.contains("minipaint-clip-player-scrub"));
+        if (O.confirm || !outputsOnScreen()) { return; }
+        const target = pressedIn(event);
+        const typing = typedIn(target);
         if (event.key === "Escape") {
             // Full screen first, the way every player does it: one Escape
             // leaves full screen, the next leaves the view. Any full screen,
@@ -6312,7 +6336,7 @@ window.minipaintClipboard = (function () {
         const O = S.outputs;
         const panel = O.dom ? O.dom.panel : null;
         if (!panel || !outputsOpen()) { return; }
-        const away = !!document.hidden || !(panel.offsetWidth > 0 && panel.offsetHeight > 0);
+        const away = !!document.hidden || !outputsOnScreen();
         if (away === !!O.away) { return; }
         O.away = away;
         const stage = O.player;
